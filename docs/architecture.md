@@ -1,13 +1,23 @@
 # Architecture
 
-Python backend, OpenAI calls through the plain SDK, runs locally with Docker Compose.
+The core design is the staged attraction pipeline, two-stage candidate retrieval, deterministic route optimization and code-checked rendering. Concrete technologies are implementation choices that support that design; they can be replaced without changing the pipeline stages.
+
+## Technical choices
+
+- Backend/API: Python, FastAPI, server-sent events for progress
+- LLM: enrichment is invoked via `opencode run`; OpenAI SDK / schema-bound calls are design targets for later stages
+- Attraction store: SQLite; config in YAML
+- Routing: OpenTripPlanner; weather: Open-Meteo
+- Web map: MapLibre with open vector tiles
+- Deployment: Docker Compose with `app` and `otp` services
 
 ## Overview
 
 ```
                ┌──────── offline, once per city ────────┐
-               │ OSM pbf / traveltype ─► Extract         │
-               │ Wikipedia / Wikivoyage ─► Enrich        │
+               │ OSM XML / traveltype ─► Extract         │
+               │ Wikipedia ─► Prefill (before insert)     │
+               │ staged row data ─► Enrich (missing only) │
                │ Commit ─► SQLite                        │
                │ OSM + GTFS ─► OpenTripPlanner graph     │
                └──────────────────────────────────────────┘
@@ -31,9 +41,9 @@ Python backend, OpenAI calls through the plain SDK, runs locally with Docker Com
 
 ## Store attractions (3-stage ETL)
 
-- **Extract:** OSM pbf, traveltype or manual input → staged rows with name, location, source id, city/country.
-- **Enrich:** staged rows only. Fill id, name (English/Latin if present), location, tags, `opening_hours`, Wikidata id, `weather_tags` from Wikipedia/Wikivoyage; apply defaults for missing values so every committed row is complete.
-- **Commit:** dedupe by osm/traveltype ids, upsert prepared rows in one transaction into the shared SQLite attractions table.
+- **Extract:** OSM XML currently; traveltype or manual input are designed sources. Produce rows with name, location, source id, city/country. Prefill Wikipedia summaries before insert to add `name_en`, `description`, `opening_hours`, `wikidata_id` and `source_links`.
+- **Enrich:** staged rows only. Fill only the missing `importance`, `ave_visiting_time`, `topics` and `weather_tags` from existing data in the same row; no network fetch and no rewrite of prefilled fields. Defaults fill any remaining empty required field.
+- **Commit:** dedupe by source ids (currently `osm`; `traveltype` is reserved), upsert prepared rows in one transaction into the shared SQLite attractions table.
 
 ## Build itinerary for user's request
 
@@ -90,20 +100,15 @@ FastAPI serves a single page: a form (city, dates, start point, topics, pace) an
 |-------|----------|
 | SQLite | Attractions, metadata, `weather_tags`, source links, plan results, traces |
 | OpenTripPlanner graph | Street network and timetables |
-| Config (YAML) | Topic-to-tag mapping, pace limits, weather thresholds, model names |
+| Config (YAML) | Topic mapping, pace limits, weather thresholds, model names |
 
 ## Cross-cutting
 
-- **Untrusted text:** LLM calls see only curated ids, names, topics and scores; source descriptions stay out of prompts.
+- **Untrusted text:** downstream LLM calls see only curated ids, names, topics and scores. Source descriptions are used only by the enrichment skill to infer the four staged fields and stay out of later prompts.
 - **Tracing:** every LLM call and tool call is logged with input, output, tokens, cost and time. Used for debugging, the 60-second target (N6) and the eval report.
 - **Evaluation:** `tripwright eval` runs the full query set by hand, computes the metrics from concept.md and writes a report. It can run with the critic switched off to compare plan quality with and without it.
 - **CI:** runs on every change without a routing graph: checker unit tests with deliberately broken plans, plus a few queries against saved OpenTripPlanner responses.
 
 ## Deployment
 
-Docker Compose with two services:
-
-- `app`: FastAPI, orchestrator, LLM calls, solver, checker, renderer, static web page
-- `otp`: OpenTripPlanner with the prebuilt graph
-
-The OpenAI API key is passed as an environment variable.
+Docker Compose runs the `app` and `otp` services. The OpenAI API key is passed as an environment variable.

@@ -2,9 +2,12 @@
 
 Tripwright is a city trip planner that turns a city, dates, a start point, pace and topic preferences into a day-by-day route between landmarks. Every plan is checked in code against opening hours, travel times and date-derived weather before it is shown.
 
-The project is a portfolio prototype showing how an AI pipeline can be built from an idea to a usable prototype: data ingestion, enrichment, deterministic candidate selection and routing, bounded LLM use, code-checked outputs, and evaluation. Facts stay traceable to stored open data; the LLM is limited to optional reranking and feedback.
+The project is a portfolio prototype for an AI-assisted trip planner: data ingestion, enrichment, deterministic candidate selection and routing, bounded LLM use, code-checked outputs, and evaluation. Facts stay traceable to stored open data; the LLM is limited to optional reranking and feedback.
 
-## How it works
+## Intended workflow
+
+The attraction catalog stage is implemented; the planning and export stages below are the target design. Current implementation details and limitations are in [docs/status.md](docs/status.md).
+
 
 1. **Build the attraction catalog (offline, once per city).** Rows from OpenStreetMap, traveltype or manual input are staged, enriched from Wikipedia/Wikivoyage, then committed with deduplication into one SQLite store.
 2. **Create a candidate snapshot (per request).** SQLite hard-filters rows by city and date-derived weather constraints. Remaining rows are scored deterministically as `importance + topic match + weather fit` and cut to top-N based on pace. An optional LLM rerank sees only shortlisted ids, names, topics, times, weather tags and area, and returns ids only.
@@ -35,6 +38,10 @@ Open data only:
 
 Licence attribution is part of the design; see [docs/risks.md](docs/risks.md) for items still to confirm.
 
-## Status
+## Documentation
 
-Concept and architecture stage. The detailed design is in [docs/architecture.md](docs/architecture.md), the target behaviour in [docs/requirements.md](docs/requirements.md), the original idea in [docs/concept.md](docs/concept.md), and open questions in [docs/risks.md](docs/risks.md).
+- [Current project status](docs/status.md)
+- [Architecture](docs/architecture.md)
+- [Requirements](docs/requirements.md)
+- [Original idea](docs/concept.md)
+- [Risks and open questions](docs/risks.md)

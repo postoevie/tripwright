@@ -1,3 +1,15 @@
 [project]
 name = "tripwright"
 version = "1.0"
+description = "AI-assisted city trip planner prototype"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = []
+
+[dependency-groups]
+dev = [
+    "pytest>=8,<10",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

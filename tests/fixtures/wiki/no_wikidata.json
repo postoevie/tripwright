@@ -1,0 +1,13 @@
+{
+  "query": {
+    "pages": {
+      "321": {
+        "pageid": 321,
+        "title": "Fallback Place",
+        "extract": "Fallback Place is a gallery in Belgrade.",
+        "pageprops": {},
+        "langlinks": []
+      }
+    }
+  }
+}

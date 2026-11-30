@@ -1,0 +1,15 @@
+{
+  "query": {
+    "pages": {
+      "789": {
+        "pageid": 789,
+        "title": "Some Other Place",
+        "extract": "A completely different place.",
+        "pageprops": {
+          "wikibase_item": "Q789"
+        },
+        "langlinks": []
+      }
+    }
+  }
+}
