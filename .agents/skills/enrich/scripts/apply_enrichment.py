@@ -29,13 +29,12 @@ def has_value(value) -> bool:
     return value is not None and bool(str(value).strip())
 
 
-def inside_tmp(raw: str, *, label: str) -> tuple[Path, str]:
+def inside_allowed_root(raw: str, *, label: str, allowed_root: Path) -> tuple[Path, str]:
     path = Path(raw).expanduser().resolve()
-    tmp_root = (Path.cwd() / "tmp").resolve()
     try:
-        rel = path.relative_to(tmp_root)
+        rel = path.relative_to(allowed_root)
     except ValueError:
-        fail(f"{label} must be inside ./tmp", **{label: str(path)})
+        fail(f"{label} must be inside allowed root", **{label: str(path), "allowed_root": str(allowed_root)})
     if not path.is_file():
         fail(f"{label} not found", **{label: str(rel)})
     try:
@@ -127,10 +126,11 @@ def merge_csv(old, new) -> str:
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--db", required=True, help="staging SQLite file inside ./tmp")
+    parser.add_argument("--db", required=True, help="staging SQLite file inside the allowed root")
     parser.add_argument("--table", required=True, help="staging table name")
-    parser.add_argument("--values", required=True, help="values JSON file inside ./tmp")
+    parser.add_argument("--values", required=True, help="values JSON file inside the allowed root")
     parser.add_argument("--expected-rows", required=True, type=int, help="needs_enrichment from preflight")
+    parser.add_argument("--allowed-root", default="tmp", help="directory where staging artifacts are allowed")
     args = parser.parse_args()
 
     if not IDENTIFIER.fullmatch(args.table):
@@ -140,8 +140,9 @@ def main():
     if args.expected_rows <= 0:
         fail("expected rows must be positive", expected_rows=args.expected_rows)
 
-    db_path, db_display = inside_tmp(args.db, label="db")
-    values_path, values_display = inside_tmp(args.values, label="values")
+    allowed_root = Path(args.allowed_root).expanduser().resolve()
+    db_path, db_display = inside_allowed_root(args.db, label="db", allowed_root=allowed_root)
+    values_path, values_display = inside_allowed_root(args.values, label="values", allowed_root=allowed_root)
 
     try:
         values = json.loads(values_path.read_text())

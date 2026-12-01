@@ -22,19 +22,20 @@ def fail(message, **extra):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--db", required=True, help="staging SQLite file inside ./tmp")
+    parser.add_argument("--db", required=True, help="staging SQLite file inside the allowed root")
     parser.add_argument("--table", required=True, help="staging table name")
+    parser.add_argument("--allowed-root", default="tmp", help="directory where staging artifacts are allowed")
     args = parser.parse_args()
 
     if not IDENTIFIER.fullmatch(args.table):
         fail("invalid table name", table=args.table)
 
     db_path = Path(args.db).expanduser().resolve()
-    tmp_root = (Path.cwd() / "tmp").resolve()
+    allowed_root = Path(args.allowed_root).expanduser().resolve()
     try:
-        db_path.relative_to(tmp_root)
+        db_path.relative_to(allowed_root)
     except ValueError:
-        fail("staging DB must be inside ./tmp", db=str(db_path))
+        fail("staging DB must be inside allowed root", db=str(db_path), allowed_root=str(allowed_root))
     if not db_path.is_file():
         fail("staging DB not found", db=str(db_path))
 

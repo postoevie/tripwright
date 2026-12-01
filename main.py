@@ -9,18 +9,25 @@ import time
 import json
 import sqlite3
 import subprocess
+from pathlib import Path
 from scripts.attractions_providers import extract_from_osm
 from scripts.attractions_db import create_db, create_staging_table, insert_staging_db, upsert_attractions
 from scripts.prefill_wikipedia import prefill_attractions
 from scripts.apply_defaults import apply_defaults
 
-db_path = "tmp/attractions.sqlite"
+DEFAULT_DB_PATH = "tmp/attractions.sqlite"
+DEFAULT_RUN_DIR = "tmp"
 
-def populate_db_from_osm(city: str, country: str, osm_filepath: str):
+def populate_db_from_osm(city: str, country: str, osm_filepath: str, db_path: str = DEFAULT_DB_PATH, run_dir: str = DEFAULT_RUN_DIR, run_id: str | None = None):
+
+  db_path = Path(db_path)
+  run_dir = Path(run_dir)
+  run_dir.mkdir(parents=True, exist_ok=True)
+  db_path.parent.mkdir(parents=True, exist_ok=True)
 
   # Extract attractions
   root = ET.parse(osm_filepath).getroot()
-  run_id = f"run_{str(int(time.time() * 1000))}"
+  run_id = run_id or f"run_{str(int(time.time() * 1000))}"
   extraction_stats = {}
   attractions = extract_from_osm(root, city, country, stats=extraction_stats)
 
@@ -48,11 +55,11 @@ def populate_db_from_osm(city: str, country: str, osm_filepath: str):
   
   # Enrich stage: the skill fills the four classification columns from staged data.
   table = f"staging_{run_id}"
-  values_path = f"tmp/enrichment_{run_id}.json"
+  values_path = run_dir / f"enrichment_{run_id}.json"
   try:
     proc = subprocess.Popen(
       ["opencode", "run", "--format", "json",
-       f"enrich database:{db_path} table:{table} run_id:{run_id} values:{values_path}"],
+       f"enrich database:{db_path.as_posix()} table:{table} run_id:{run_id} values:{values_path.as_posix()}"],
       stdout=subprocess.PIPE,
       text=True
     )
@@ -84,5 +91,15 @@ if __name__ == "__main__":
   parser.add_argument("--city", required=True)
   parser.add_argument("--country", required=True)
   parser.add_argument("--osm_filepath", required=True)
+  parser.add_argument("--db", default=DEFAULT_DB_PATH, help="SQLite database path")
+  parser.add_argument("--run-dir", default=DEFAULT_RUN_DIR, help="Directory for run artifacts")
+  parser.add_argument("--run-id", default=None, help="Optional run id; defaults to a timestamp")
   args = parser.parse_args()
-  populate_db_from_osm(args.city, args.country, args.osm_filepath)
+  populate_db_from_osm(
+    args.city,
+    args.country,
+    args.osm_filepath,
+    db_path=args.db,
+    run_dir=args.run_dir,
+    run_id=args.run_id,
+  )

@@ -93,6 +93,29 @@ class CheckEnrichmentNeededTests(unittest.TestCase):
         self.assertEqual(payload["needs_enrichment"], 0)
         self.assertEqual(payload["rows"], [])
 
+    def test_accepts_allowed_root_outside_tmp(self):
+        root = Path.cwd() / "data"
+        root.mkdir()
+        db_path = root / "test.sqlite"
+        conn = sqlite3.connect(db_path)
+        conn.execute(f'CREATE TABLE staging_run_1 ({", ".join(f"{column} text" for column in COLUMNS)})')
+        conn.commit()
+        conn.close()
+
+        result = subprocess.run(
+            [
+                sys.executable, str(SCRIPT),
+                "--db", str(db_path),
+                "--table", "staging_run_1",
+                "--allowed-root", str(root),
+            ],
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        payload = json.loads(result.stdout)
+        self.assertEqual(payload["action"], "halt")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -50,8 +50,8 @@ def apply_defaults(conn: sqlite3.Connection, table: str) -> int:
 def main():
     """CLI entry point: apply defaults to one staging table in a SQLite file."""
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--db", default="tmp/attractions.sqlite")
-    parser.add_argument("--table", default="attractions_staging")
+    parser.add_argument("--db", required=True, help="SQLite database path")
+    parser.add_argument("--table", required=True, help="staging table name")
     args = parser.parse_args()
 
     with sqlite3.connect(args.db) as conn:

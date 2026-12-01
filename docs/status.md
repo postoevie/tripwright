@@ -27,7 +27,7 @@ As of 2026-11-30, Tripwright is a working prototype of the attraction catalog pi
 - `pytest` is a declared development dependency; install it with `python3 -m pip install --group dev`.
 - The `opencode` CLI must be available on `PATH`, with the local `enrich` skill discoverable. It is an external tool, not a Python package.
 - Wikipedia prefill requires network access. OSM input is XML; PBF files need an external conversion step.
-- Run data is currently written under `./tmp` and paths are hardcoded/current-directory dependent. `tmp/` is gitignored scratch space, not durable project data.
+- Run data defaults to `./tmp`, but `main.py` accepts `--db`, `--run-dir` and `--run-id`; missing DB parent/run directories are created. Enrich helper scripts allow staging artifacts inside a configurable `--allowed-root` (default `tmp`).
 - If enrichment fails, the run reports the failure but still applies defaults and upserts. Incomplete enrichment therefore degrades to default values instead of failing the run.
 - Wikipedia requests are sequential and uncached.
 - Enrichment classifications are bounded LLM inferences from staged text, not deterministic code.
@@ -38,7 +38,6 @@ See [docs/runs/pipeline_run_log.md](runs/pipeline_run_log.md) for recorded runs,
 
 ## Near-term next steps
 
-1. Make DB, values and run-output paths configurable and create the run directory automatically.
-2. Add a documented quickstart and CI test job.
-3. Implement candidate snapshots and deterministic scoring.
-4. Add routing, plan checking and export behind stable interfaces.
+1. Add a documented quickstart and CI test job.
+2. Implement candidate snapshots and deterministic scoring.
+3. Add routing, plan checking and export behind stable interfaces.

@@ -12,19 +12,20 @@ Fills only the four missing enrichment columns for staged attractions, using dat
 
 The invocation supplies four concrete values. Use them verbatim; do not derive, rename or guess them:
 
-- `database` — the staging SQLite file, `tmp/attractions.sqlite`.
+- `database` — the staging SQLite file path.
 - `table` — the staging table to update.
 - `run_id` — the run identifier.
-- `values` — the exact output file, `tmp/enrichment_<run_id>.json`.
+- `values` — the exact output JSON file path.
+- `allowed_root` — optional artifact root; defaults to `tmp`.
 
-If any value is missing, report the error and halt. All created files must stay inside `./tmp`. In the commands below, replace `<database>`, `<table>` and `<values>` with those exact values; replace `<needs_enrichment>` with the count printed by preflight.
+If any required value is missing, report the error and halt. All created files must stay inside `<allowed_root>`. In the commands below, replace `<database>`, `<table>`, `<values>` and `<allowed_root>` with those exact values; replace `<needs_enrichment>` with the count printed by preflight.
 
 ## 1. Preflight
 
 Run:
 
 ```sh
-python3 .agents/skills/enrich/scripts/check_enrichment_needed.py --db <database> --table <table>
+python3 .agents/skills/enrich/scripts/check_enrichment_needed.py --db <database> --table <table> --allowed-root <allowed_root>
 ```
 
 It prints one JSON object:
@@ -32,7 +33,7 @@ It prints one JSON object:
 - `action: run` — continue; `rows` contains only staged rows with an empty `importance`, `ave_visiting_time`, `topics` or `weather_tags`. Use `needs_enrichment` as the expected row count for apply.
 - `action: skip` or `action: halt` — report that there is nothing to do and stop.
 
-The `rows` array is the complete and only work list. Preflight emits only the eight inference inputs: `id`, `name`, `name_en`, `description`, `tourism_tag`, `opening_hours`, `city` and `country`; no other staged columns are in context. Do not query the database yourself, do not list or search `tmp/`, and do not create any file other than `<values>`.
+The `rows` array is the complete and only work list. Preflight emits only the eight inference inputs: `id`, `name`, `name_en`, `description`, `tourism_tag`, `opening_hours`, `city` and `country`; no other staged columns are in context. Do not query the database yourself, do not list or search artifact directories, and do not create any file other than `<values>`.
 
 ## 2. Infer
 
@@ -81,7 +82,7 @@ Each entry is keyed by the staged row `id`:
 Run:
 
 ```sh
-python3 .agents/skills/enrich/scripts/apply_enrichment.py --db <database> --table <table> --values <values> --expected-rows <needs_enrichment>
+python3 .agents/skills/enrich/scripts/apply_enrichment.py --db <database> --table <table> --values <values> --expected-rows <needs_enrichment> --allowed-root <allowed_root>
 ```
 
 The script checks the ids against the preflight selection, updates only `<table>` in one transaction, leaves `skipped` rows untouched, preserves prefilled values when they are omitted, and verifies that the shared `attractions` row count is unchanged. On success it prints JSON with `updated`, `skipped` and `remaining_incomplete_rows`. On any error it rolls back; fix `<values>` and rerun.

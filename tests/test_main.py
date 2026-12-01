@@ -93,9 +93,42 @@ class MainOrderTests(unittest.TestCase):
     run_id = table.replace("staging_", "", 1)
     self.assertIn(f"run_id:{run_id}", cmd[-1])
     self.assertIn(f"values:tmp/enrichment_{run_id}.json", cmd[-1])
+    self.assertIn(f"database:tmp/attractions.sqlite", cmd[-1])
     self.assertIs(popen.call_args.kwargs["stdout"], main.subprocess.PIPE)
     self.assertTrue(popen.call_args.kwargs["text"])
     self.assertEqual(upsert.call_args.args[1], table.replace("staging_", "", 1))
+
+  def test_uses_configured_paths_and_creates_run_dir(self):
+    conn = MagicMock()
+    conn.execute.return_value.fetchone.return_value = (0,)
+
+    with patch.object(main.ET, "parse"), \
+         patch.object(main, "extract_from_osm", return_value=[]), \
+         patch.object(main, "prefill_attractions", return_value=([], {})), \
+         patch.object(main.sqlite3, "connect", return_value=conn) as connect, \
+         patch.object(main, "create_db"), \
+         patch.object(main, "create_staging_table"), \
+         patch.object(main, "insert_staging_db"), \
+         patch.object(main.subprocess, "Popen", return_value=fake_process()) as popen, \
+         patch.object(main, "apply_defaults", return_value=0), \
+         patch.object(main, "upsert_attractions"), \
+         patch.object(main.Path, "mkdir") as mkdir, \
+         patch("builtins.print"):
+      main.populate_db_from_osm(
+        "Belgrade",
+        "Serbia",
+        "tmp/attractions.xml",
+        db_path="data/custom.sqlite",
+        run_dir="data/runs/run-1",
+        run_id="run_custom",
+      )
+
+    mkdir.assert_any_call(parents=True, exist_ok=True)
+    connect.assert_called_with(main.Path("data/custom.sqlite"))
+    cmd = popen.call_args.args[0][-1]
+    self.assertIn("database:data/custom.sqlite", cmd)
+    self.assertIn("run_id:run_custom", cmd)
+    self.assertIn("values:data/runs/run-1/enrichment_run_custom.json", cmd)
 
 
 if __name__ == "__main__":

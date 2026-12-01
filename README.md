@@ -6,7 +6,7 @@ The project is a portfolio prototype for an AI-assisted trip planner: data inges
 
 ## Intended workflow
 
-The attraction catalog stage is implemented; the planning and export stages below are the target design. Current implementation details and limitations are in [docs/status.md](docs/status.md).
+The attraction catalog stage is implemented; the planning and export stages below are the target design. Current implementation details and limitations are in [docs/status.md](docs/status.md). Run the catalog pipeline with `python3 main.py --city <city> --country <country> --osm_filepath <path> [--db <sqlite>] [--run-dir <dir>] [--run-id <id>]`; DB parent and run directories are created automatically.
 
 
 1. **Build the attraction catalog (offline, once per city).** Rows from OpenStreetMap, traveltype or manual input are staged, enriched from Wikipedia/Wikivoyage, then committed with deduplication into one SQLite store.
