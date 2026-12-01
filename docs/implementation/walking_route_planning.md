@@ -1,0 +1,191 @@
+# Walking route planning
+
+Implementation plan for the second pipeline stage: select candidate attractions, compute walking routes, and produce a checked day-by-day plan. This phase covers **walking only**; public transport/GTFS/OTP transit legs are out of scope.
+
+## Scope
+
+- In scope: candidate snapshot, deterministic scoring, optional LLM rerank (ids only), walking travel-time matrix, day route optimization, plan checker, and structured plan output.
+- Out of scope: bus/transit routing, web UI/SSE, GPX/KML/PDF export, critic agent, Open-Meteo live integration beyond a narrow weather-input interface, deployment.
+
+## Requirements mapping
+
+| Requirement | Plan coverage | Notes |
+|-------------|---------------|-------|
+| F1 | Request input contract | City, dates 1-5, start point, topics, pace; weather not user-entered. |
+| F2 | Plan output contract | One route per day, ordered stops with planned arrival/departure times. |
+| F3 | Walking legs only | **Deviation from full requirement:** no public transport legs in this phase. Each leg has mode `walk`, duration, distance. |
+| F5 | Deterministic topic match | Same request with different topics yields different score/snapshot. |
+| F6 | Checker | Opening hours at arrival, leg fits between visits, day within pace limits. |
+| F7 | Weather-fit interface | Score uses stored `weather_tags` against forecast input; unknown/out-of-range forecast marked as unknown. Bad-weather warnings in plan output. Live Open-Meteo fetch can be a later adapter. |
+| F8 | No broken plan | Return structured failure with failed constraint/day, not partial invalid route. |
+| F10 | Start/end at start point | Route starts and ends at user start point each day. |
+| N2 | Facts from stored/computed data | Rerank returns ids only; route facts come from SQLite, routing adapter, forecast input. |
+| N3 | Code checks | Checker is deterministic code, not LLM. |
+| N7 | Bounded candidate set | SQLite hard-filter + deterministic top-N before any rerank. |
+
+## Inputs and contracts
+
+### Plan request
+
+```json
+{
+  "city": "Belgrade",
+  "country": "Serbia",
+  "dates": ["2026-06-01", "2026-06-02"],
+  "start_point": {"lat": 44.8125, "lon": 20.4612, "label": "Hotel"},
+  "pace": "moderate",
+  "topics": ["history", "architecture"],
+  "weather": [
+    {"date": "2026-06-01", "precip_prob": 10, "precip_mm": 0, "temp_max_c": 24, "wind_kmh": 12}
+  ]
+}
+```
+
+- `pace`: `relaxed | moderate | intensive`; maps to day budget and candidate N in config.
+- `weather`: optional injected forecast for tests/offline runs; adapter interface allows Open-Meteo later. Missing/unknown date => weather unknown, no weather-fit bonus/penalty beyond neutral.
+
+### Candidate snapshot row
+
+Fields needed by scoring/routing (no raw descriptions to rerank): `id`, `name_en|name`, `lat`, `lon`, `importance`, `ave_visiting_time`, `topics`, `weather_tags`, `opening_hours`, `area`, `score`, `score_breakdown`.
+
+### Plan output
+
+```json
+{
+  "status": "ok",
+  "days": [
+    {
+      "date": "2026-06-01",
+      "weather": {"status": "known", "warnings": []},
+      "stops": [
+        {
+          "attraction_id": "osm:1",
+          "arrival": "09:10",
+          "departure": "09:40",
+          "warnings": []
+        }
+      ],
+      "legs": [
+        {
+          "from": "start",
+          "to": "osm:1",
+          "mode": "walk",
+          "duration_min": 10,
+          "distance_m": 750
+        }
+      ]
+    }
+  ]
+}
+```
+
+Failure:
+
+```json
+{
+  "status": "infeasible",
+  "constraint": "day_length",
+  "day": "2026-06-01",
+  "detail": "No route fits within moderate day budget."
+}
+```
+
+## Proposed modules
+
+| Module | Responsibility |
+|--------|----------------|
+| `scripts/planning/request.py` | Validate request, normalize dates/pace/topics/start point. |
+| `scripts/planning/weather.py` | Forecast input model, bad-weather rules from config, `weather_fit` and warnings from `weather_tags`. |
+| `scripts/planning/snapshot.py` | SQLite hard filters, deterministic scoring, top-N selection. |
+| `scripts/planning/rerank.py` | Optional rerank adapter; input compact cards only; output `keep_ids`; resolves to stored rows. Disabled by default in tests. |
+| `scripts/planning/routing.py` | Walking travel-time/distance matrix interface. First adapter can use local haversine + walking speed; OTP pedestrian adapter later behind same interface. |
+| `scripts/planning/solver.py` | Select/order stops per day under constraints; objective = sum of candidate scores. |
+| `scripts/planning/checker.py` | Deterministic validation of final plan. |
+| `scripts/planning/planner.py` | Orchestrate snapshot -> rerank -> matrix -> solve -> check -> output. |
+
+Config (`config/planning.yaml` or existing config pattern): pace day budgets, walking speed, candidate N by pace, bad-weather thresholds, max stops/day, default visit buffer.
+
+## Implementation steps
+
+### A. Request and config
+
+- [X] A1. Add request dataclasses/schema validation for city, country, dates (1-5, ISO), start point lat/lon, pace enum, topics list.
+- [X] A2. Add planning config with pace budgets (`relaxed/moderate/intensive`), candidate `top_n`, walking speed m/min, bad-weather thresholds, visit buffer minutes.
+- [X] A3. Reject invalid requests with structured errors before DB/routing work.
+
+### B. Weather-fit interface
+
+- [ ] B1. Define forecast input model and `unknown` state for missing/out-of-range dates.
+- [ ] B2. Implement bad-weather predicate from config thresholds (precip prob/mm, temp max, wind).
+- [ ] B3. Implement `weather_fit` from stored `weather_tags`: outdoor penalized/warned on bad weather; indoor/covered/rain_ok neutral or positive; unknown forecast => neutral fit, explicit unknown status.
+- [ ] B4. Unit tests cover good, bad, unknown weather and tag combinations.
+
+### C. Candidate snapshot
+
+- [ ] C1. Query SQLite attractions by city/country; exclude rows missing required routing fields (`lat`, `lon`, `ave_visiting_time`).
+- [ ] C2. Apply hard filters: opening-hours/date compatibility where parseable; weather hard-filter only when policy/config requires it (default: no hard exclusion, use score/warning).
+- [ ] C3. Compute deterministic score: `importance + topic_match + weather_fit`; store breakdown.
+- [ ] C4. Cut to top-N by pace with stable ordering (`score desc`, then `importance desc`, then `id asc`).
+- [ ] C5. Return snapshot rows with only fields needed downstream; no full description.
+- [ ] C6. Tests: same DB+request => same snapshot; different topics => different ordering/score.
+
+### D. Optional rerank
+
+- [ ] D1. Define rerank adapter interface: `rerank(cards, request) -> keep_ids`.
+- [ ] D2. Compact cards contain only `id`, `name`, `importance`, `topics`, `ave_visiting_time`, `weather_tags`, `area`, `score`.
+- [ ] D3. Validate rerank output: ids subset of snapshot; unknown ids rejected; empty/invalid response falls back to deterministic snapshot.
+- [ ] D4. Default path is deterministic (no LLM). LLM adapter is optional and off in unit tests.
+
+### E. Walking matrix
+
+- [ ] E1. Define routing interface: `matrix(points, mode="walk") -> durations_min, distances_m`.
+- [ ] E2. Implement `HaversineWalkingRouter` for offline deterministic tests (distance by haversine, duration by configurable walking speed, optional path factor).
+- [ ] E3. Add adapter boundary for future OTP pedestrian profile (`/otp/routers/default/plan` or matrix endpoint) without adding transit.
+- [ ] E4. Tests: symmetric/expected durations, start point included, no transit mode emitted.
+
+### F. Route solver
+
+- [ ] F1. Model day as route starting/ending at start point with visit windows from opening hours and `ave_visiting_time`.
+- [ ] F2. Implement baseline solver for small N: greedy insertion or bounded search optimizing total score, respecting day budget and opening windows.
+- [ ] F3. Split across dates: attractions used on earlier day are not reused unless explicitly allowed (default: no reuse).
+- [ ] F4. Produce ordered stops and walk legs with arrival/departure times computed from matrix durations and visit times.
+- [ ] F5. If no feasible plan, return F8-style failure with constraint and day/detail.
+
+### G. Checker
+
+- [ ] G1. Check every stop has known coordinates/source row and planned arrival/departure.
+- [ ] G2. Check opening-hours constraint at arrival for stops with known hours; unknown hours allowed with warning, not silent pass.
+- [ ] G3. Check each walk leg duration matches routing matrix/output used for plan.
+- [ ] G4. Check day starts/ends at start point and total schedule fits pace day budget.
+- [ ] G5. Check no attraction reused across days.
+- [ ] G6. Checker unit tests include deliberately broken plans: closed-at-arrival, over-budget, missing leg, bad leg duration, reused attraction, missing start/end.
+
+### H. Planner orchestration
+
+- [ ] H1. `plan(request, db, router, forecast=None, reranker=None)` runs full walking pipeline.
+- [ ] H2. Log/return score breakdown and exclusion reasons for debugging/eval.
+- [ ] H3. Ensure output contains only stored/computed facts; no LLM text in route facts.
+- [ ] H4. Add CLI/script entry for local smoke run against SQLite fixture.
+
+## Verification
+
+```sh
+python3 -m pytest tests/test_planning_request.py tests/test_planning_weather.py \
+  tests/test_planning_snapshot.py tests/test_planning_rerank.py \
+  tests/test_planning_routing.py tests/test_planning_solver.py \
+  tests/test_planning_checker.py
+```
+
+Manual smoke:
+
+```sh
+python3 -m scripts.planning.planner --db tmp/attractions.sqlite --request tmp/request.json
+```
+
+## Risks / decisions
+
+- **Opening-hours parsing**: OSM opening_hours is complex; phase 1 should support a documented subset and treat unknown/unparseable hours as `unknown` with warning, not false acceptance.
+- **Routing adapter**: Haversine is deterministic and offline but not map-accurate; OTP pedestrian adapter should replace it before quality claims. Keep interface identical.
+- **Solver optimality**: Small N allows bounded search; document heuristic/optimality limits.
+- **Transit requirement gap**: F3 requires transit legs in full product; this phase explicitly delivers walking-only legs and should be labeled accordingly in status/docs.
+- **Weather source**: F7 names Open-Meteo; use injected forecast interface now, add Open-Meteo adapter as follow-up without changing scoring/checker contracts.
