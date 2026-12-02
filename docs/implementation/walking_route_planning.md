@@ -165,8 +165,8 @@ Config (`config/planning.yaml` or existing config pattern): pace day budgets, wa
 
 ### C. Candidate snapshot
 
-- [ ] C1. Query SQLite attractions by city/country; exclude rows missing required routing fields (`lat`, `lon`, `ave_visiting_time`).
-- [ ] C2. Apply hard filters: opening-hours/date compatibility where parseable; weather hard-filter only when policy/config requires it (default: no hard exclusion, use score/warning).
+- [X] C1. Query SQLite attractions by city/country; exclude rows missing required routing fields (`lat`, `lon`, `ave_visiting_time`).
+- [X] C2. Apply hard filters: opening-hours/date compatibility where parseable; weather hard-filter only when policy/config requires it (default: no hard exclusion, use score/warning).
 - [ ] C3. Compute deterministic score: `importance + topic_match + weather_fit`; store breakdown.
 - [ ] C4. Cut to top-N by pace with stable ordering (`score desc`, then `importance desc`, then `id asc`).
 - [ ] C5. Return snapshot rows with only fields needed downstream; no full description.

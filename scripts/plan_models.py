@@ -9,7 +9,7 @@ class PlanInput(BaseModel):
     start_lat: float = Field(ge=-90, le=90)
     start_lon: float = Field(ge=-180, le=180)
     pace: str = Field(pattern="(relaxed|moderate|intensive)")
-    topics: list[str]
+    topics: list[str] = Field(min_length=1)
 
 
 class PlanInputError(ValueError):

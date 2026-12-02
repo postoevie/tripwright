@@ -1,0 +1,240 @@
+import sqlite3
+import unittest
+from datetime import date
+
+from scripts.attractions_db import create_db
+from scripts.candidate_snapshot import (
+  SNAPSHOT_COLUMNS,
+  apply_hard_filters,
+  fetch_routing_candidates,
+  opening_hours_match_date,
+  parse_open_weekdays,
+)
+
+
+class CandidateSnapshotTests(unittest.TestCase):
+  def setUp(self):
+    self.conn = sqlite3.connect(":memory:")
+    create_db(self.conn)
+
+  def tearDown(self):
+    self.conn.close()
+
+  def add_attraction(
+    self,
+    id: str,
+    city: str = "Belgrade",
+    country: str = "Serbia",
+    lat: float | None = 44.8,
+    lon: float | None = 20.5,
+    ave_visiting_time: int | None = 30,
+    **overrides,
+  ):
+    values = {
+      "id": id,
+      "source": "osm",
+      "name": f"Place {id}",
+      "name_en": f"Place {id} EN",
+      "city": city,
+      "country": country,
+      "area": "stari grad",
+      "lat": lat,
+      "lon": lon,
+      "importance": 5,
+      "opening_hours": "Mo-Fr 09:00-17:00",
+      "ave_visiting_time": ave_visiting_time,
+      "topics": "history",
+      "weather_tags": "outdoor",
+      "description": "long text that must not leak into the snapshot",
+      "source_links": "https://example.test",
+    }
+    values.update(overrides)
+    columns = ", ".join(values)
+    placeholders = ", ".join("?" for _ in values)
+    self.conn.execute(
+      f"INSERT INTO attractions ({columns}) VALUES ({placeholders})",
+      tuple(values.values()),
+    )
+
+  def test_returns_only_requested_city_and_country(self):
+    self.add_attraction("osm:1")
+    self.add_attraction("osm:2", city="Novi Sad")
+    self.add_attraction("osm:3", country="Montenegro")
+    self.add_attraction("osm:4", city="Belgrade", country="Montenegro")
+
+    rows = fetch_routing_candidates(self.conn, "Belgrade", "Serbia")
+
+    self.assertEqual([row["id"] for row in rows], ["osm:1"])
+
+  def test_excludes_rows_missing_routing_fields(self):
+    self.add_attraction("osm:1")
+    self.add_attraction("osm:2", lat=None)
+    self.add_attraction("osm:3", lon=None)
+    self.add_attraction("osm:4", ave_visiting_time=None)
+
+    rows = fetch_routing_candidates(self.conn, "Belgrade", "Serbia")
+
+    self.assertEqual([row["id"] for row in rows], ["osm:1"])
+
+  def test_keeps_rows_with_optional_fields_missing(self):
+    self.add_attraction(
+      "osm:1",
+      importance=None,
+      opening_hours=None,
+      area=None,
+      topics=None,
+      weather_tags=None,
+    )
+
+    rows = fetch_routing_candidates(self.conn, "Belgrade", "Serbia")
+
+    self.assertEqual([row["id"] for row in rows], ["osm:1"])
+    self.assertIsNone(rows[0]["importance"])
+    self.assertIsNone(rows[0]["opening_hours"])
+
+  def test_snapshot_contains_only_columns_needed_downstream(self):
+    self.add_attraction("osm:1")
+
+    rows = fetch_routing_candidates(self.conn, "Belgrade", "Serbia")
+
+    self.assertEqual(tuple(rows[0]), SNAPSHOT_COLUMNS)
+    for forbidden in ("description", "source_links", "wikidata_id"):
+      self.assertNotIn(forbidden, rows[0])
+
+  def test_order_is_deterministic_by_id(self):
+    for id in ("osm:30", "osm:1", "osm:200", "osm:2"):
+      self.add_attraction(id)
+
+    rows = fetch_routing_candidates(self.conn, "Belgrade", "Serbia")
+    again = fetch_routing_candidates(self.conn, "Belgrade", "Serbia")
+
+    self.assertEqual(
+      [row["id"] for row in rows],
+      [row["id"] for row in again],
+    )
+
+  def test_empty_result_for_unknown_city(self):
+    self.add_attraction("osm:1")
+
+    rows = fetch_routing_candidates(self.conn, "Niš", "Serbia")
+
+    self.assertEqual(rows, [])
+
+
+class ParseOpenWeekdaysTests(unittest.TestCase):
+  def test_simple_range(self):
+    self.assertEqual(
+      parse_open_weekdays("Mo-Fr 09:00-17:00"),
+      {"Mo", "Tu", "We", "Th", "Fr"},
+    )
+
+  def test_off_day_excluded(self):
+    result = parse_open_weekdays("Mo off; Tu-Su 10:00-22:00")
+    self.assertEqual(result, {"Tu", "We", "Th", "Fr", "Sa", "Su"})
+
+  def test_off_range_excluded(self):
+    result = parse_open_weekdays("Mo-Fr 09:00-15:00; Sa-Su off")
+    self.assertEqual(result, {"Mo", "Tu", "We", "Th", "Fr"})
+
+  def test_comma_separated_days(self):
+    result = parse_open_weekdays("Tu,We 10:00-21:00; Th 10:00-16:00; Fr-Su 10:00-21:00")
+    self.assertEqual(result, {"Tu", "We", "Th", "Fr", "Sa", "Su"})
+
+  def test_wrap_around_range(self):
+    # Fr-Su should not wrap (5 > 4 in index? No: Fr=4, Su=6, normal)
+    # Sa-Mo wraps: Sa=5, Mo=0 → Sa, Su, Mo
+    result = parse_open_weekdays("Sa-Mo 10:00-18:00")
+    self.assertEqual(result, {"Sa", "Su", "Mo"})
+
+  def test_mixed_comma_and_range(self):
+    result = parse_open_weekdays("Tu-Th,Sa 10:00-17:00; Fr 10:00-18:00; Su 10:00-14:00")
+    self.assertEqual(result, {"Tu", "We", "Th", "Fr", "Sa", "Su"})
+
+  def test_24_7(self):
+    result = parse_open_weekdays("24/7")
+    self.assertEqual(result, {"Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"})
+
+  def test_none_returns_none(self):
+    self.assertIsNone(parse_open_weekdays(None))
+
+  def test_empty_string_returns_none(self):
+    self.assertIsNone(parse_open_weekdays(""))
+
+  def test_unparseable_returns_none(self):
+    self.assertIsNone(parse_open_weekdays("PH off; Mo-Sa 09:00-17:00"))
+    self.assertIsNone(parse_open_weekdays("sunrise-sunset"))
+
+
+class OpeningHoursMatchDateTests(unittest.TestCase):
+  # 2026-06-01 is Monday, 06-02 Tue, 06-06 Sat, 06-07 Sun
+  MONDAY = date(2026, 6, 1)
+  TUESDAY = date(2026, 6, 2)
+  SATURDAY = date(2026, 6, 6)
+  SUNDAY = date(2026, 6, 7)
+
+  def test_open_on_matching_day(self):
+    self.assertTrue(
+      opening_hours_match_date("Mo-Fr 09:00-17:00", self.MONDAY),
+    )
+
+  def test_closed_on_non_matching_day(self):
+    self.assertFalse(
+      opening_hours_match_date("Mo-Fr 09:00-17:00", self.SATURDAY),
+    )
+
+  def test_off_day_returns_false(self):
+    self.assertFalse(
+      opening_hours_match_date("Mo off; Tu-Su 10:00-22:00", self.MONDAY),
+    )
+
+  def test_unknown_hours_returns_none(self):
+    self.assertIsNone(opening_hours_match_date("", self.MONDAY))
+    self.assertIsNone(opening_hours_match_date(None, self.MONDAY))
+    self.assertIsNone(
+      opening_hours_match_date("PH closed", self.MONDAY),
+    )
+
+
+class ApplyHardFiltersTests(unittest.TestCase):
+  MONDAY = date(2026, 6, 1)
+  SATURDAY = date(2026, 6, 6)
+
+  def _candidate(self, id: str, opening_hours):
+    return {"id": id, "name": f"Place {id}", "opening_hours": opening_hours}
+
+  def test_excludes_closed_on_target_day(self):
+    candidates = [
+      self._candidate("osm:1", "Mo-Fr 09:00-17:00"),
+      self._candidate("osm:2", "Tu-Su 10:00-18:00"),
+    ]
+    kept, excluded = apply_hard_filters(candidates, self.MONDAY)
+    self.assertEqual([c["id"] for c in kept], ["osm:1"])
+    self.assertEqual([c["id"] for c in excluded], ["osm:2"])
+    self.assertEqual(excluded[0]["filter_reason"], "closed_on_weekday")
+
+  def test_keeps_unknown_hours(self):
+    candidates = [
+      self._candidate("osm:1", ""),
+      self._candidate("osm:2", None),
+      self._candidate("osm:3", "PH off; Mo-Sa 09:00-17:00"),
+    ]
+    kept, excluded = apply_hard_filters(candidates, self.MONDAY)
+    self.assertEqual([c["id"] for c in kept], ["osm:1", "osm:2", "osm:3"])
+    self.assertEqual(excluded, [])
+
+  def test_empty_input(self):
+    kept, excluded = apply_hard_filters([], self.MONDAY)
+    self.assertEqual(kept, [])
+    self.assertEqual(excluded, [])
+
+  def test_off_range_excluded(self):
+    candidates = [
+      self._candidate("osm:1", "Mo-Fr 09:00-15:00; Sa-Su off"),
+    ]
+    kept, excluded = apply_hard_filters(candidates, self.SATURDAY)
+    self.assertEqual(kept, [])
+    self.assertEqual(excluded[0]["id"], "osm:1")
+
+
+if __name__ == "__main__":
+  unittest.main()
