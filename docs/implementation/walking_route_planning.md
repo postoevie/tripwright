@@ -167,10 +167,17 @@ Config (`config/planning.yaml` or existing config pattern): pace day budgets, wa
 
 - [X] C1. Query SQLite attractions by city/country; exclude rows missing required routing fields (`lat`, `lon`, `ave_visiting_time`).
 - [X] C2. Apply hard filters: opening-hours/date compatibility where parseable; weather hard-filter only when policy/config requires it (default: no hard exclusion, use score/warning).
-- [ ] C3. Compute deterministic score: `importance + topic_match + weather_fit`; store breakdown.
+- [X] C3. Compute deterministic score: `importance + topic_match + weather_fit`; store breakdown.
 - [ ] C4. Cut to top-N by pace with stable ordering (`score desc`, then `importance desc`, then `id asc`).
 - [ ] C5. Return snapshot rows with only fields needed downstream; no full description.
 - [ ] C6. Tests: same DB+request => same snapshot; different topics => different ordering/score.
+
+C3 details (`scripts/candidate_snapshot.py: score_candidates`):
+
+- `score` is the raw sum `importance + topic_match + weather_fit`; `score_breakdown` stores the three components and the `total`.
+- `topic_match` is the share of requested topics found in the candidate's stored topics (case-insensitive), in `[0, 1]`.
+- Missing/non-numeric `importance` counts as 0. `weather_fit` comes from `scripts/weather_fit.py`.
+- **Temporary limitation:** scoring takes one `WeatherAssessment`, i.e. weather is evaluated for a single date for the whole request. Per-date scoring arrives with the day solver (step F); the snapshot contract will then gain a per-day score or a per-day snapshot.
 
 ### D. Optional rerank
 

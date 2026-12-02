@@ -9,7 +9,11 @@ from scripts.candidate_snapshot import (
   fetch_routing_candidates,
   opening_hours_match_date,
   parse_open_weekdays,
+  score_candidates,
+  topic_match,
 )
+from scripts.planning_config import DEFAULT_PLANNING_CONFIG
+from scripts.weather_fit import Forecast, WeatherAssessment, assess_weather
 
 
 class CandidateSnapshotTests(unittest.TestCase):
@@ -234,6 +238,110 @@ class ApplyHardFiltersTests(unittest.TestCase):
     kept, excluded = apply_hard_filters(candidates, self.SATURDAY)
     self.assertEqual(kept, [])
     self.assertEqual(excluded[0]["id"], "osm:1")
+
+
+class TopicMatchTests(unittest.TestCase):
+  def test_share_of_requested_topics(self):
+    self.assertEqual(topic_match("history,art", ["history", "architecture"]), 0.5)
+    self.assertEqual(topic_match("history,art", ["history"]), 1.0)
+    self.assertEqual(topic_match("culture", ["history", "art"]), 0.0)
+
+  def test_case_insensitive(self):
+    self.assertEqual(topic_match("History,ART", ["history", "art"]), 1.0)
+
+  def test_empty_inputs(self):
+    self.assertEqual(topic_match("history", []), 0.0)
+    self.assertEqual(topic_match(None, ["history"]), 0.0)
+    self.assertEqual(topic_match("", ["history"]), 0.0)
+
+
+class ScoreCandidatesTests(unittest.TestCase):
+  MONDAY = date(2026, 6, 1)
+
+  def _assessment(self, *, bad: bool, known: bool = True) -> WeatherAssessment:
+    if not known:
+      return assess_weather(self.MONDAY, [], DEFAULT_PLANNING_CONFIG)
+    forecast = Forecast(
+      date=self.MONDAY,
+      precip_probability=90 if bad else 10,
+      precip_mm=20 if bad else 0,
+      temp_max_c=24,
+      temp_min_c=15,
+      wind_kmh=12,
+    )
+    return assess_weather(self.MONDAY, [forecast], DEFAULT_PLANNING_CONFIG)
+
+  def _candidate(self, **overrides) -> dict:
+    values = {
+      "id": "osm:1",
+      "importance": 2,
+      "topics": "history",
+      "weather_tags": "indoor",
+    }
+    values.update(overrides)
+    return values
+
+  def test_raw_sum_and_breakdown(self):
+    scored = score_candidates(
+      [self._candidate()],
+      ["history"],
+      self._assessment(bad=True),
+    )
+    breakdown = scored[0]["score_breakdown"]
+    self.assertEqual(breakdown["importance"], 2.0)
+    self.assertEqual(breakdown["topic_match"], 1.0)
+    self.assertEqual(breakdown["weather_fit"], 1.0)  # indoor on a bad day
+    self.assertEqual(breakdown["total"], 4.0)
+    self.assertEqual(scored[0]["score"], 4.0)
+
+  def test_bad_weather_penalizes_outdoor(self):
+    scored = score_candidates(
+      [self._candidate(weather_tags="outdoor")],
+      ["history"],
+      self._assessment(bad=True),
+    )
+    self.assertEqual(scored[0]["score_breakdown"]["weather_fit"], -1.0)
+    self.assertEqual(scored[0]["score"], 2.0)
+
+  def test_unknown_assessment_is_neutral(self):
+    scored = score_candidates(
+      [self._candidate(weather_tags="outdoor")],
+      ["history"],
+      self._assessment(bad=False, known=False),
+    )
+    self.assertEqual(scored[0]["score_breakdown"]["weather_fit"], 0.0)
+    self.assertEqual(scored[0]["score"], 3.0)
+
+  def test_missing_or_bad_importance_counts_as_zero(self):
+    scored = score_candidates(
+      [self._candidate(importance=None), self._candidate(id="osm:2", importance="x")],
+      [],
+      self._assessment(bad=False, known=False),
+    )
+    self.assertEqual(scored[0]["score_breakdown"]["importance"], 0.0)
+    self.assertEqual(scored[1]["score_breakdown"]["importance"], 0.0)
+
+  def test_input_rows_not_mutated_and_order_kept(self):
+    candidates = [self._candidate(id="osm:2"), self._candidate(id="osm:1")]
+    scored = score_candidates(candidates, ["history"], self._assessment(bad=False))
+    self.assertEqual([row["id"] for row in scored], ["osm:2", "osm:1"])
+    for row in candidates:
+      self.assertNotIn("score", row)
+      self.assertNotIn("score_breakdown", row)
+
+  def test_same_inputs_same_scores(self):
+    candidates = [self._candidate(topics="history,art", weather_tags="shade")]
+    assessment = self._assessment(bad=True)
+    first = score_candidates(candidates, ["art", "nature"], assessment)
+    second = score_candidates(candidates, ["art", "nature"], assessment)
+    self.assertEqual(first, second)
+
+  def test_different_topics_change_score(self):
+    candidate = [self._candidate(topics="history,art")]
+    assessment = self._assessment(bad=False, known=False)
+    with_history = score_candidates(candidate, ["history"], assessment)
+    with_nature = score_candidates(candidate, ["nature"], assessment)
+    self.assertGreater(with_history[0]["score"], with_nature[0]["score"])
 
 
 if __name__ == "__main__":

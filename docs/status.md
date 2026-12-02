@@ -45,6 +45,6 @@ See [docs/runs/pipeline_run_log.md](runs/pipeline_run_log.md) for recorded runs,
 ## Near-term next steps
 
 1. Add a documented quickstart and CI test job.
-2. Finish candidate snapshot: deterministic scoring, top-N cut and stability tests (steps C3–C6 in [walking_route_planning.md](implementation/walking_route_planning.md)).
+2. Finish candidate snapshot: top-N cut and stability tests (steps C4–C6 in [walking_route_planning.md](implementation/walking_route_planning.md)).
 3. Implement the walking pipeline end to end: rerank interface, haversine routing matrix, day solver, checker and planner orchestration (steps D–H).
 4. Add export (GPX/KML/PDF) and transit routing behind stable interfaces later.

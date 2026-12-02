@@ -8,6 +8,8 @@ Queries are read-only and deterministic for the same database contents.
 from datetime import date
 import sqlite3
 
+from scripts.weather_fit import WeatherAssessment, weather_fit
+
 # Fields needed by scoring/routing downstream; raw descriptions and source
 # links stay in the database so they never reach rerank or output stages.
 SNAPSHOT_COLUMNS = (
@@ -161,4 +163,65 @@ def apply_hard_filters(
       # True (open) or None (unknown) → keep
       kept.append(candidate)
 
-  return kept, excluded 
+  return kept, excluded
+
+
+def topic_match(candidate_topics: str | None, request_topics: list[str]) -> float:
+  """Share of requested topics present in the candidate's CSV topics, in [0, 1].
+
+  Comparison is case-insensitive. No requested topics or empty candidate
+  topics gives 0.0.
+  """
+  if not request_topics:
+    return 0.0
+  available = set(parse_topics(candidate_topics))
+  matched = sum(1 for topic in request_topics if topic.strip().lower() in available)
+  return matched / len(request_topics)
+
+
+def parse_topics(topics: str | None) -> list[str]:
+  """Split the stored comma-separated topics into lowercase tokens."""
+  return [
+    topic.strip().lower()
+    for topic in (topics or "").split(",")
+    if topic.strip()
+  ]
+
+
+def score_candidates(
+  candidates: list[dict],
+  request_topics: list[str],
+  assessment: WeatherAssessment,
+) -> list[dict]:
+  """Add `score` and `score_breakdown` to each candidate (C3).
+
+  Deterministic raw sum from the plan: `importance + topic_match +
+  weather_fit`. Missing or non-numeric importance counts as 0. Rows are
+  copied; the input list is not mutated and the order is preserved.
+
+  Temporary limitation (documented in walking_route_planning.md): one
+  weather assessment for a single date is used for the whole request,
+  not a per-date breakdown.
+  """
+  scored: list[dict] = []
+  for candidate in candidates:
+    try:
+      importance = float(candidate.get("importance") or 0)
+    except (TypeError, ValueError):
+      importance = 0.0
+    topics = topic_match(candidate.get("topics"), request_topics)
+    weather = weather_fit(candidate.get("weather_tags"), assessment)
+    total = importance + topics + weather
+    scored.append(
+      {
+        **candidate,
+        "score": total,
+        "score_breakdown": {
+          "importance": importance,
+          "topic_match": topics,
+          "weather_fit": weather,
+          "total": total,
+        },
+      }
+    )
+  return scored 
