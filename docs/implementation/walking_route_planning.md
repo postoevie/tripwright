@@ -36,13 +36,56 @@ Implementation plan for the second pipeline stage: select candidate attractions,
   "pace": "moderate",
   "topics": ["history", "architecture"],
   "weather": [
-    {"date": "2026-06-01", "precip_prob": 10, "precip_mm": 0, "temp_max_c": 24, "temp_min_c": 15, "wind_kmh": 12}
+    {"date": "2026-06-01", "precip_probability": 10, "precip_mm": 0, "temp_max_c": 24, "temp_min_c": 15, "wind_kmh": 12}
   ]
 }
 ```
 
 - `pace`: `relaxed | moderate | intensive`; maps to day budget and candidate N in config.
 - `weather`: optional injected forecast for tests/offline runs; adapter interface allows Open-Meteo later. Missing/unknown date => weather unknown, no weather-fit bonus/penalty beyond neutral.
+
+### Weather-fit interface
+
+Implemented in `scripts/weather_fit.py`. It converts one day's forecast into a weather assessment and a deterministic fit score for a candidate's stored `weather_tags`.
+
+Forecast input fields:
+
+```python
+date: date
+precip_probability: float | None
+precip_mm: float | None
+temp_max_c: float | None
+temp_min_c: float | None
+wind_kmh: float | None
+```
+
+Assessment output fields:
+
+```python
+date: date
+status: "known" | "unknown"
+bad_weather: bool
+warnings: list[str]
+fit_by_tags: dict[str, float]
+```
+
+Functions:
+
+```python
+forecast_for(day: date, forecasts: list[Forecast]) -> Forecast | None
+assess_weather(day: date, forecasts: list[Forecast], config: PlanningConfig) -> WeatherAssessment
+weather_fit(weather_tags: str, assessment: WeatherAssessment) -> float
+weather_warning(weather_tags: str, assessment: WeatherAssessment) -> str | None
+```
+
+Rules:
+
+- No forecast for a date, or any required forecast value is missing: `status = "unknown"`, `bad_weather = False`, `fit = 0`, no warning.
+- Bad weather is true when any configured threshold is met: precip probability `>=`, precip `>=`, `temp_max_c >=`, `temp_min_c <=`, wind `>=`.
+- Known good weather: `outdoor` gets a positive fit; `shade` gets a small positive fit; `indoor`, `covered` and `rain_ok` are neutral.
+- Known bad weather: `indoor` gets a positive fit; `covered` gets a small positive fit; `rain_ok` is neutral; `outdoor` gets a negative fit and a warning; `shade` gets a small negative fit and a warning.
+- `weather_fit()` uses the highest-priority matching tag in the stored comma-separated value rather than summing all tags.
+- Weather never hard-excludes a candidate by itself; it only changes score and warnings.
 
 ### Candidate snapshot row
 
@@ -95,7 +138,7 @@ Failure:
 | Module | Responsibility |
 |--------|----------------|
 | `scripts/planning/request.py` | Validate request, normalize dates/pace/topics/start point. |
-| `scripts/planning/weather.py` | Forecast input model, bad-weather rules from config, `weather_fit` and warnings from `weather_tags`. |
+| `scripts/weather_fit.py` | Forecast input model, bad-weather rules from config, `weather_fit` and warnings from `weather_tags`. |
 | `scripts/planning/snapshot.py` | SQLite hard filters, deterministic scoring, top-N selection. |
 | `scripts/planning/rerank.py` | Optional rerank adapter; input compact cards only; output `keep_ids`; resolves to stored rows. Disabled by default in tests. |
 | `scripts/planning/routing.py` | Walking travel-time/distance matrix interface. First adapter can use local haversine + walking speed; OTP pedestrian adapter later behind same interface. |
@@ -115,10 +158,10 @@ Config (`config/planning.yaml` or existing config pattern): pace day budgets, wa
 
 ### B. Weather-fit interface
 
-- [ ] B1. Define forecast input model and `unknown` state for missing/out-of-range dates.
-- [ ] B2. Implement bad-weather predicate from config thresholds (precip prob/mm, temp max, temp min, wind).
-- [ ] B3. Implement `weather_fit` from stored `weather_tags`: outdoor penalized/warned on bad weather; indoor/covered/rain_ok neutral or positive; unknown forecast => neutral fit, explicit unknown status.
-- [ ] B4. Unit tests cover good, bad, unknown weather and tag combinations.
+- [X] B1. Define forecast input model and `unknown` state for missing/out-of-range dates.
+- [X] B2. Implement bad-weather predicate from config thresholds (precip prob/mm, temp max, temp min, wind).
+- [X] B3. Implement `weather_fit` from stored `weather_tags`: outdoor penalized/warned on bad weather; indoor/covered/rain_ok neutral or positive; unknown forecast => neutral fit, explicit unknown status.
+- [X] B4. Unit tests cover good, bad, unknown weather and tag combinations.
 
 ### C. Candidate snapshot
 
