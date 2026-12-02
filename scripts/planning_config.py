@@ -36,12 +36,15 @@ class BadWeatherThresholds:
   precip_probability: float = 60.0
   precip_mm: float = 5.0
   temp_max_c: float = 35.0
+  temp_min_c: float = -35.0
   wind_kmh: float = 50.0
 
   def __post_init__(self):
     for name in ("precip_probability", "precip_mm", "temp_max_c", "wind_kmh"):
       if getattr(self, name) < 0:
         raise PlanningConfigError(f"{name} must not be negative")
+    if self.temp_min_c > self.temp_max_c:
+      raise PlanningConfigError("temp_min_c must not be greater than temp_max_c")
 
 
 @dataclass(frozen=True)

@@ -36,7 +36,7 @@ Implementation plan for the second pipeline stage: select candidate attractions,
   "pace": "moderate",
   "topics": ["history", "architecture"],
   "weather": [
-    {"date": "2026-06-01", "precip_prob": 10, "precip_mm": 0, "temp_max_c": 24, "wind_kmh": 12}
+    {"date": "2026-06-01", "precip_prob": 10, "precip_mm": 0, "temp_max_c": 24, "temp_min_c": 15, "wind_kmh": 12}
   ]
 }
 ```
@@ -116,7 +116,7 @@ Config (`config/planning.yaml` or existing config pattern): pace day budgets, wa
 ### B. Weather-fit interface
 
 - [ ] B1. Define forecast input model and `unknown` state for missing/out-of-range dates.
-- [ ] B2. Implement bad-weather predicate from config thresholds (precip prob/mm, temp max, wind).
+- [ ] B2. Implement bad-weather predicate from config thresholds (precip prob/mm, temp max, temp min, wind).
 - [ ] B3. Implement `weather_fit` from stored `weather_tags`: outdoor penalized/warned on bad weather; indoor/covered/rain_ok neutral or positive; unknown forecast => neutral fit, explicit unknown status.
 - [ ] B4. Unit tests cover good, bad, unknown weather and tag combinations.
 
