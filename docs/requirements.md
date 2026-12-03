@@ -15,7 +15,6 @@ Crucial requirements only.
 | F7 | Weather is derived from the date via Open-Meteo. The candidate score includes weather fit from stored `weather_tags`, so outdoor landmarks are preferred on good-weather days; if they do not fit, they stay in the plan with a warning. Every day shows its forecast, and outdoor landmarks on bad-weather days get a warning. A day has bad weather if precipitation probability is 60% or more, precipitation is 5 mm or more, maximum temperature is 35 °C or more, minimum temperature is -35 °C or less, or wind is 50 km/h or more (initial values, set in config). For dates beyond the forecast range the plan states that weather is unknown. |
 | F8 | If no plan satisfies the constraints, the system says which constraint failed instead of returning a broken plan. |
 | F9 | Each day's route can be exported as GPX/KML and PDF. |
-| F10 | Each day starts and ends at the user's start point. |
 | F11 | A plan cannot be edited; to change it, the user changes the input and generates a new plan. |
 | F12 | The plan is in English. Place names use the English or Latin name when the source has one, otherwise the original. |
 | F13 | Each landmark shows its working hours when they are known, with a note that they may be outdated and should be checked before the visit. |

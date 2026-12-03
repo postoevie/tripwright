@@ -18,7 +18,6 @@ Implementation plan for the second pipeline stage: select candidate attractions,
 | F6 | Checker | Opening hours at arrival, leg fits between visits, day within pace limits. |
 | F7 | Weather-fit interface | Score uses stored `weather_tags` against forecast input; unknown/out-of-range forecast marked as unknown. Bad-weather warnings in plan output. Live Open-Meteo fetch can be a later adapter. |
 | F8 | No broken plan | Return structured failure with failed constraint/day, not partial invalid route. |
-| F10 | Start/end at start point | Route starts and ends at user start point each day. |
 | N2 | Facts from stored/computed data | Rerank returns ids only; route facts come from SQLite, routing adapter, forecast input. |
 | N3 | Code checks | Checker is deterministic code, not LLM. |
 | N7 | Bounded candidate set | SQLite hard-filter + deterministic top-N before any rerank. |
@@ -203,7 +202,7 @@ C4-C6 details (`scripts/candidate_snapshot.py: build_candidate_snapshot`):
 
 ### F. Route solver
 
-- [ ] F1. Model day as route starting/ending at start point with visit windows from opening hours and `ave_visiting_time`.
+- [ ] F1. Model day as route starting at the start point with an arbitrary end point and with visit windows from opening hours and `ave_visiting_time`.
 - [ ] F2. Implement baseline solver for small N: greedy insertion or bounded search optimizing total score, respecting day budget and opening windows.
 - [ ] F3. Split across dates: attractions used on earlier day are not reused unless explicitly allowed (default: no reuse).
 - [ ] F4. Produce ordered stops and walk legs with arrival/departure times computed from matrix durations and visit times.
@@ -214,9 +213,9 @@ C4-C6 details (`scripts/candidate_snapshot.py: build_candidate_snapshot`):
 - [ ] G1. Check every stop has known coordinates/source row and planned arrival/departure.
 - [ ] G2. Check opening-hours constraint at arrival for stops with known hours; unknown hours allowed with warning, not silent pass.
 - [ ] G3. Check each walk leg duration matches routing matrix/output used for plan.
-- [ ] G4. Check day starts/ends at start point and total schedule fits pace day budget.
+- [ ] G4. Check day starts at start point and total schedule fits pace day budget.
 - [ ] G5. Check no attraction reused across days.
-- [ ] G6. Checker unit tests include deliberately broken plans: closed-at-arrival, over-budget, missing leg, bad leg duration, reused attraction, missing start/end.
+- [ ] G6. Checker unit tests include deliberately broken plans: closed-at-arrival, over-budget, missing leg, bad leg duration, reused attraction, missing start point.
 
 ### H. Planner orchestration
 
