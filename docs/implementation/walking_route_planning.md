@@ -140,7 +140,7 @@ Failure:
 | `scripts/weather_fit.py` | Forecast input model, bad-weather rules from config, `weather_fit` and warnings from `weather_tags`. |
 | `scripts/planning/snapshot.py` | SQLite hard filters, deterministic scoring, top-N selection. |
 | `scripts/planning/rerank.py` | Optional rerank adapter; input compact cards only; output `keep_ids`; resolves to stored rows. Disabled by default in tests. |
-| `scripts/planning/routing.py` | Walking travel-time/distance matrix interface. First adapter can use local haversine + walking speed; OTP pedestrian adapter later behind same interface. |
+| `scripts/route_solver.py` | Walking travel-time/distance matrix (`HaversineWalkingRouter`) and the `Router` boundary for OTP pedestrian; the day solver and checker of steps F–G are added here too. |
 | `scripts/planning/solver.py` | Select/order stops per day under constraints; objective = sum of candidate scores. |
 | `scripts/planning/checker.py` | Deterministic validation of final plan. |
 | `scripts/planning/planner.py` | Orchestrate snapshot -> rerank -> matrix -> solve -> check -> output. |
@@ -195,10 +195,19 @@ C4-C6 details (`scripts/candidate_snapshot.py: build_candidate_snapshot`):
 
 ### E. Walking matrix
 
-- [ ] E1. Define routing interface: `matrix(points, mode="walk") -> durations_min, distances_m`.
-- [ ] E2. Implement `HaversineWalkingRouter` for offline deterministic tests (distance by haversine, duration by configurable walking speed, optional path factor).
-- [ ] E3. Add adapter boundary for future OTP pedestrian profile (`/otp/routers/default/plan` or matrix endpoint) without adding transit.
-- [ ] E4. Tests: symmetric/expected durations, start point included, no transit mode emitted.
+- [X] E1. Define routing interface: `matrix(points, mode="walk") -> durations_min, distances_m`.
+- [X] E2. Implement `HaversineWalkingRouter` for offline deterministic tests (distance by haversine, duration by configurable walking speed, optional path factor).
+- [X] E3. Add adapter boundary for future OTP pedestrian profile (`/otp/routers/default/plan` or matrix endpoint) without adding transit.
+- [X] E4. Tests: symmetric/expected durations, start point included, no transit mode emitted.
+
+E1–E4 details (`scripts/route_solver.py`):
+
+- The module holds the whole walking route computation: the `matrix()` function, `HaversineWalkingRouter` and the `Router` adapter boundary. Steps F–G (day solver, checker) are added in this same module.
+- `matrix(points, mode="walk", config=..., path_factor=1.0)` returns `WalkingMatrix(durations_min, distances_m)`; both are square and indexed like `points`.
+- Convention for the solver: the day start point is passed as `points[0]`, so row/column 0 is travel from the start point.
+- Distance is haversine scaled by `path_factor` (default `1.0`, rejected below `1.0`); duration is `distance / walking_speed_m_per_min` from `scripts/planning_config.py`, so durations always match the reported distances.
+- E3 boundary: `Router` is a `Protocol` with the same `matrix` signature; an OTP pedestrian adapter implements it without the solver or checker knowing the difference.
+- Only `mode="walk"` is accepted; any other mode raises `RoutingError`, so no transit mode can be emitted.
 
 ### F. Route solver
 
