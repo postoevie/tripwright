@@ -5,18 +5,22 @@ from datetime import date
 from scripts.attractions_db import create_db
 from scripts.candidate_snapshot import (
   SNAPSHOT_COLUMNS,
+  SNAPSHOT_ROW_FIELDS,
   apply_hard_filters,
+  build_candidate_snapshot,
   fetch_routing_candidates,
   opening_hours_match_date,
   parse_open_weekdays,
   score_candidates,
   topic_match,
 )
-from scripts.planning_config import DEFAULT_PLANNING_CONFIG
+from scripts.planning_config import DEFAULT_PLANNING_CONFIG, PaceBudget, PlanningConfig
 from scripts.weather_fit import Forecast, WeatherAssessment, assess_weather
 
 
-class CandidateSnapshotTests(unittest.TestCase):
+class SnapshotFixture(unittest.TestCase):
+  """In-memory DB with one insertable attraction; shared by snapshot tests."""
+
   def setUp(self):
     self.conn = sqlite3.connect(":memory:")
     create_db(self.conn)
@@ -60,6 +64,8 @@ class CandidateSnapshotTests(unittest.TestCase):
       tuple(values.values()),
     )
 
+
+class CandidateSnapshotTests(SnapshotFixture):
   def test_returns_only_requested_city_and_country(self):
     self.add_attraction("osm:1")
     self.add_attraction("osm:2", city="Novi Sad")
@@ -342,6 +348,111 @@ class ScoreCandidatesTests(unittest.TestCase):
     with_history = score_candidates(candidate, ["history"], assessment)
     with_nature = score_candidates(candidate, ["nature"], assessment)
     self.assertGreater(with_history[0]["score"], with_nature[0]["score"])
+
+
+class BuildCandidateSnapshotTests(SnapshotFixture):
+  MONDAY = date(2026, 6, 1)
+
+  def _config(self, relaxed: int, moderate: int, intensive: int) -> PlanningConfig:
+    return PlanningConfig(
+      pace={
+        "relaxed": PaceBudget(day_minutes=300, max_stops=4, top_n=relaxed),
+        "moderate": PaceBudget(day_minutes=420, max_stops=6, top_n=moderate),
+        "intensive": PaceBudget(day_minutes=540, max_stops=8, top_n=intensive),
+      },
+      walking_speed_m_per_min=80.0,
+    )
+
+  def _unknown(self) -> WeatherAssessment:
+    return assess_weather(self.MONDAY, [], DEFAULT_PLANNING_CONFIG)
+
+  def _build(self, pace="moderate", topics=("history",), config=None):
+    return build_candidate_snapshot(
+      self.conn,
+      "Belgrade",
+      "Serbia",
+      self.MONDAY,
+      list(topics),
+      pace,
+      self._unknown(),
+      config=config or DEFAULT_PLANNING_CONFIG,
+    )
+
+  def test_same_db_and_request_same_snapshot(self):
+    for id in ("osm:3", "osm:1", "osm:2"):
+      self.add_attraction(id, importance=2, topics="history,art")
+
+    self.assertEqual(self._build(), self._build())
+
+  def test_different_topics_change_ordering_and_score(self):
+    self.add_attraction("osm:1", importance=2, topics="history")
+    self.add_attraction("osm:2", importance=2, topics="nature")
+
+    history = self._build(topics=("history",))
+    nature = self._build(topics=("nature",))
+
+    self.assertEqual([row["id"] for row in history], ["osm:1", "osm:2"])
+    self.assertEqual([row["id"] for row in nature], ["osm:2", "osm:1"])
+
+  def test_cut_to_top_n_by_pace(self):
+    for i in range(1, 6):  # five candidates
+      self.add_attraction(f"osm:{i}", importance=i)
+    config = self._config(relaxed=2, moderate=3, intensive=10)
+
+    self.assertEqual(len(self._build(pace="relaxed", config=config)), 2)
+    self.assertEqual(len(self._build(pace="moderate", config=config)), 3)
+    self.assertEqual(len(self._build(pace="intensive", config=config)), 5)
+
+  def test_cut_keeps_highest_score_first(self):
+    self.add_attraction("osm:1", importance=1)
+    self.add_attraction("osm:2", importance=3)
+    self.add_attraction("osm:3", importance=2)
+    config = self._config(relaxed=2, moderate=2, intensive=2)
+
+    snapshot = self._build(config=config)
+
+    self.assertEqual([row["id"] for row in snapshot], ["osm:2", "osm:3"])
+
+  def test_ordering_score_desc_then_importance_desc(self):
+    self.add_attraction("osm:1", importance=3, topics="history")  # 3 + 1 = 4
+    self.add_attraction("osm:2", importance=2, topics="history")  # 2 + 1 = 3
+    self.add_attraction("osm:3", importance=2, topics="nature")   # 2 + 0 = 2
+
+    snapshot = self._build(topics=("history",))
+
+    self.assertEqual([row["id"] for row in snapshot], ["osm:1", "osm:2", "osm:3"])
+
+  def test_importance_breaks_score_tie(self):
+    # Both total 3.0: osm:a (imp 3, topic 0) vs osm:b (imp 2, topic 1).
+    self.add_attraction("osm:a", importance=3, topics="nature")
+    self.add_attraction("osm:b", importance=2, topics="history")
+
+    snapshot = self._build(topics=("history",))
+
+    self.assertEqual(snapshot[0]["score"], snapshot[1]["score"])
+    self.assertEqual([row["id"] for row in snapshot], ["osm:a", "osm:b"])
+
+  def test_rows_have_only_snapshot_contract_fields(self):
+    self.add_attraction("osm:1")
+
+    snapshot = self._build()
+
+    self.assertEqual(tuple(snapshot[0]), SNAPSHOT_ROW_FIELDS)
+    for forbidden in ("description", "source_links", "city", "country"):
+      self.assertNotIn(forbidden, snapshot[0])
+
+  def test_hard_filtered_row_excluded_from_snapshot(self):
+    self.add_attraction("osm:1", opening_hours="Sa-Su 10:00-18:00")  # closed Mon
+    self.add_attraction("osm:2", opening_hours="Mo-Fr 09:00-17:00")
+
+    snapshot = self._build()
+
+    self.assertEqual([row["id"] for row in snapshot], ["osm:2"])
+
+  def test_empty_city_yields_empty_snapshot(self):
+    self.add_attraction("osm:1", city="Niš")
+
+    self.assertEqual(self._build(), [])
 
 
 if __name__ == "__main__":

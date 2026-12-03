@@ -168,9 +168,9 @@ Config (`config/planning.yaml` or existing config pattern): pace day budgets, wa
 - [X] C1. Query SQLite attractions by city/country; exclude rows missing required routing fields (`lat`, `lon`, `ave_visiting_time`).
 - [X] C2. Apply hard filters: opening-hours/date compatibility where parseable; weather hard-filter only when policy/config requires it (default: no hard exclusion, use score/warning).
 - [X] C3. Compute deterministic score: `importance + topic_match + weather_fit`; store breakdown.
-- [ ] C4. Cut to top-N by pace with stable ordering (`score desc`, then `importance desc`, then `id asc`).
-- [ ] C5. Return snapshot rows with only fields needed downstream; no full description.
-- [ ] C6. Tests: same DB+request => same snapshot; different topics => different ordering/score.
+- [X] C4. Cut to top-N by pace with stable ordering (`score desc`, then `importance desc`, then `id asc`).
+- [X] C5. Return snapshot rows with only fields needed downstream; no full description.
+- [X] C6. Tests: same DB+request => same snapshot; different topics => different ordering/score.
 
 C3 details (`scripts/candidate_snapshot.py: score_candidates`):
 
@@ -179,12 +179,20 @@ C3 details (`scripts/candidate_snapshot.py: score_candidates`):
 - Missing/non-numeric `importance` counts as 0. `weather_fit` comes from `scripts/weather_fit.py`.
 - **Temporary limitation:** scoring takes one `WeatherAssessment`, i.e. weather is evaluated for a single date for the whole request. Per-date scoring arrives with the day solver (step F); the snapshot contract will then gain a per-day score or a per-day snapshot.
 
-### D. Optional rerank
+C4-C6 details (`scripts/candidate_snapshot.py: build_candidate_snapshot`):
 
-- [ ] D1. Define rerank adapter interface: `rerank(cards, request) -> keep_ids`.
-- [ ] D2. Compact cards contain only `id`, `name`, `importance`, `topics`, `ave_visiting_time`, `weather_tags`, `area`, `score`.
-- [ ] D3. Validate rerank output: ids subset of snapshot; unknown ids rejected; empty/invalid response falls back to deterministic snapshot.
-- [ ] D4. Default path is deterministic (no LLM). LLM adapter is optional and off in unit tests.
+- One call runs the full stage C pipeline: fetch → hard filters → score → top-N cut → contract projection.
+- `top_n` comes from the pace budget in `planning_config.py` (`relaxed`/`moderate`/`intensive`); fewer rows are returned when the candidate pool is smaller.
+- Cut ordering is `score desc`, then `importance desc`. The `id asc` tie-breaker is satisfied implicitly: fetch returns rows ordered by `id` and Python's `sorted` is stable, so rows tied on score and importance keep their `id` order without an explicit id key.
+- Snapshot rows expose exactly `SNAPSHOT_ROW_FIELDS` (stored `SNAPSHOT_COLUMNS` plus `score`, `score_breakdown`); descriptions, source links, city/country and filter metadata never reach the snapshot.
+- **Temporary limitation:** the orchestrator takes a single `target_date`/`WeatherAssessment` for the whole request; per-date snapshots arrive with step F.
+
+### D. Optional rerank — skipped
+
+- [~] D1. Define rerank adapter interface: `rerank(cards, request) -> keep_ids`.
+- [~] D2. Compact cards contain only `id`, `name`, `importance`, `topics`, `ave_visiting_time`, `weather_tags`, `area`, `score`.
+- [~] D3. Validate rerank output: ids subset of snapshot; unknown ids rejected; empty/invalid response falls back to deterministic snapshot.
+- [~] D4. Default path is deterministic (no LLM). LLM adapter is optional and off in unit tests.
 
 ### E. Walking matrix
 

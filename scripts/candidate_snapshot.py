@@ -8,6 +8,7 @@ Queries are read-only and deterministic for the same database contents.
 from datetime import date
 import sqlite3
 
+from scripts.planning_config import DEFAULT_PLANNING_CONFIG, PlanningConfig
 from scripts.weather_fit import WeatherAssessment, weather_fit
 
 # Fields needed by scoring/routing downstream; raw descriptions and source
@@ -25,6 +26,9 @@ SNAPSHOT_COLUMNS = (
   "weather_tags",
   "opening_hours",
 )
+
+# Final snapshot row contract (C5): stored columns plus scoring output.
+SNAPSHOT_ROW_FIELDS = SNAPSHOT_COLUMNS + ("score", "score_breakdown")
 
 
 def fetch_routing_candidates(
@@ -224,4 +228,44 @@ def score_candidates(
         },
       }
     )
-  return scored 
+  return scored
+
+
+def build_candidate_snapshot(
+  conn: sqlite3.Connection,
+  city: str,
+  country: str,
+  target_date: date,
+  request_topics: list[str],
+  pace: str,
+  assessment: WeatherAssessment,
+  config: PlanningConfig = DEFAULT_PLANNING_CONFIG,
+) -> list[dict]:
+  """Run the full stage C pipeline in a single call (C1-C5).
+
+  Fetches routing candidates, applies opening-hours hard filters, scores
+  deterministically, then cuts to `top_n` for the pace (C4). Ordering of
+  the cut is stable: `score desc`, then `importance desc`; rows that tie
+  on both keep the `id asc` order coming from the fetch (Python's sort is
+  stable), so no explicit id tie-breaker is applied.
+
+  Returned rows carry only the snapshot contract fields
+  (`SNAPSHOT_ROW_FIELDS`, C5): no descriptions, source links or
+  filter metadata.
+
+  Temporary limitation (see walking_route_planning.md): one weather
+  assessment for a single `target_date` is used for the whole request;
+  per-date scoring arrives with the day solver (step F).
+  """
+  candidates = fetch_routing_candidates(conn, city, country)
+  kept, _excluded = apply_hard_filters(candidates, target_date)
+  scored = score_candidates(kept, request_topics, assessment)
+  ranked = sorted(
+    scored,
+    key=lambda row: (-row["score"], -row["score_breakdown"]["importance"]),
+  )
+  top_n = config.budget_for(pace).top_n
+  return [
+    {key: row.get(key) for key in SNAPSHOT_ROW_FIELDS}
+    for row in ranked[:top_n]
+  ] 

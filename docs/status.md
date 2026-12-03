@@ -13,13 +13,12 @@ As of 2026-12-02, Tripwright is a working prototype of the attraction catalog pi
 - **Planning request validation:** `scripts/plan_models.py` validates plan input (city, country, dates 1–5, start point, pace enum, topics) with structured errors.
 - **Planning config:** `scripts/planning_config.py` defines pace budgets (`relaxed`/`moderate`/`intensive`), bad-weather thresholds, walking speed, and `load_planning_config()` for JSON overrides.
 - **Weather-fit scoring:** `scripts/weather_fit.py` converts a daily forecast into a `WeatherAssessment` (known/unknown/bad-weather) and maps it to a deterministic `weather_fit` score and optional warning from stored `weather_tags`.
-- **Candidate snapshot (extraction):** `scripts/candidate_snapshot.py` queries SQLite for attractions with valid `lat`/`lon`/`ave_visiting_time`, expands basic OSM `opening_hours` weekday rules, and applies hard filters (closed-on-weekday) while preserving unknown hours.
-- **Tests:** 85 tests and 14 subtests pass with pytest.
+- **Candidate snapshot:** `scripts/candidate_snapshot.py` queries SQLite for attractions with valid `lat`/`lon`/`ave_visiting_time`, expands basic OSM `opening_hours` weekday rules, applies hard filters (closed-on-weekday) while preserving unknown hours, scores deterministically (`importance + topic_match + weather_fit` with breakdown), and `build_candidate_snapshot()` cuts to the pace `top_n` (`score desc`, then `importance desc`, `id asc` tie-break) returning only the snapshot contract fields. Temporary limitation: one weather assessment for a single date for the whole request (per-date scoring arrives with the step F solver).
+- **Tests:** 104 tests and 14 subtests pass with pytest.
 
 ## Not implemented yet
 
-- Deterministic candidate scoring (`importance + topic_match + weather_fit`) and top-N cut (steps C3–C6 of the walking plan).
-- LLM reranking of shortlisted attractions.
+- LLM reranking of shortlisted attractions (step D).
 - Walking travel-time matrix and routing adapter (haversine baseline, OTP pedestrian later).
 - Day route solver, plan checker and planner orchestration (the walking-only planner pipeline, steps D–H).
 - Live weather forecast retrieval (Open-Meteo adapter); forecasts are injected via the `Forecast` interface only.
@@ -45,6 +44,5 @@ See [docs/runs/pipeline_run_log.md](runs/pipeline_run_log.md) for recorded runs,
 ## Near-term next steps
 
 1. Add a documented quickstart and CI test job.
-2. Finish candidate snapshot: top-N cut and stability tests (steps C4–C6 in [walking_route_planning.md](implementation/walking_route_planning.md)).
-3. Implement the walking pipeline end to end: rerank interface, haversine routing matrix, day solver, checker and planner orchestration (steps D–H).
-4. Add export (GPX/KML/PDF) and transit routing behind stable interfaces later.
+2. Implement the walking pipeline end to end: rerank interface, haversine routing matrix, day solver, checker and planner orchestration (steps D–H).
+3. Add export (GPX/KML/PDF) and transit routing behind stable interfaces later.
