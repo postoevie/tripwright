@@ -88,7 +88,9 @@ Rules:
 
 ### Candidate snapshot row
 
-Fields needed by scoring/routing (no raw descriptions to rerank): `id`, `name_en|name`, `lat`, `lon`, `importance`, `ave_visiting_time`, `topics`, `weather_tags`, `opening_hours`, `area`, `score`, `score_breakdown`.
+Fields needed by scoring/routing (no raw descriptions to rerank): `id`, `name_en|name`, `lat`, `lon`, `importance`, `ave_visiting_time`, `topics`, `weather_tags`, `opening_hours`, `area`, `score`, `score_breakdown`, `work_days`.
+
+`opening_hours` stays the raw OSM string (shown to the user per F13). `work_days` is the parsed form the solver reads: a tuple of `WorkDay(weekday, open_minute, close_minute)`, where `weekday` is 0 for Monday and the minutes are counted from midnight (1440 = end of day). `None` means unknown hours and must be kept with a warning, never treated as closed.
 
 ### Plan output
 
@@ -213,7 +215,7 @@ E1–E4 details (`scripts/route_solver.py`):
 
 - [ ] F1. Model day as route starting at the start point with an arbitrary end point and with visit windows from opening hours and `ave_visiting_time`.
 - [ ] F2. Implement baseline solver for small N: greedy insertion or bounded search optimizing total score, respecting day budget and opening windows.
-- [ ] F3. Split across dates: attractions used on earlier day are not reused unless explicitly allowed (default: no reuse).
+- [~] F3. Split across dates: attractions used on earlier day are not reused unless explicitly allowed (default: no reuse). (Postponed)
 - [ ] F4. Produce ordered stops and walk legs with arrival/departure times computed from matrix durations and visit times.
 - [ ] F5. If no feasible plan, return F8-style failure with constraint and day/detail.
 
@@ -250,7 +252,7 @@ python3 -m scripts.planning.planner --db tmp/attractions.sqlite --request tmp/re
 
 ## Risks / decisions
 
-- **Opening-hours parsing**: OSM opening_hours is complex; phase 1 should support a documented subset and treat unknown/unparseable hours as `unknown` with warning, not false acceptance.
+- **Opening-hours parsing**: OSM opening_hours is complex; phase 1 supports a documented subset and treats unknown/unparseable hours as `unknown` with warning, not false acceptance. `parse_work_days` covers day specs (`Mo`, `Mo-Fr`, `Sa-Mo`, `Mo,We`), time ranges (`09:00-17:00`, `8:00-20:00`, `08-20`, `08:00-24:00`), open-ended ranges (`09:00+`), a day spec without times (all day), `24/7` and `<days> off`. Two limitations are accepted for now: several windows on one day (e.g. a lunch break `Mo 08:00-12:00,14:00-18:00`) and windows crossing midnight (`Mo 18:00-02:00`) parse as unknown instead of being resolved.
 - **Routing adapter**: Haversine is deterministic and offline but not map-accurate; OTP pedestrian adapter should replace it before quality claims. Keep interface identical.
 - **Solver optimality**: Small N allows bounded search; document heuristic/optimality limits.
 - **Transit requirement gap**: F3 requires transit legs in full product; this phase explicitly delivers walking-only legs and should be labeled accordingly in status/docs.

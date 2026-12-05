@@ -6,11 +6,12 @@ from scripts.attractions_db import create_db
 from scripts.candidate_snapshot import (
   SNAPSHOT_COLUMNS,
   SNAPSHOT_ROW_FIELDS,
+  WorkDay,
   apply_hard_filters,
   build_candidate_snapshot,
   fetch_routing_candidates,
   opening_hours_match_date,
-  parse_open_weekdays,
+  parse_work_days,
   score_candidates,
   topic_match,
 )
@@ -130,49 +131,89 @@ class CandidateSnapshotTests(SnapshotFixture):
 
     self.assertEqual(rows, [])
 
-
-class ParseOpenWeekdaysTests(unittest.TestCase):
+class ParseWorkDaysTests(unittest.TestCase):
   def test_simple_range(self):
     self.assertEqual(
-      parse_open_weekdays("Mo-Fr 09:00-17:00"),
-      {"Mo", "Tu", "We", "Th", "Fr"},
+      parse_work_days("Mo-We 09:00-17:00"),
+      (WorkDay(0, 540, 1020), WorkDay(1, 540, 1020), WorkDay(2, 540, 1020)),
+    )
+
+  def test_comma_separated_days_and_ranges(self):
+    self.assertEqual(
+      parse_work_days("Tu-Th,Sa 10:00-17:00"),
+      (
+        WorkDay(1, 600, 1020),
+        WorkDay(2, 600, 1020),
+        WorkDay(3, 600, 1020),
+        WorkDay(5, 600, 1020),
+      ),
+    )
+
+  def test_wrap_around_range(self):
+    # Sa-Mo → Sa, Su, Mo, stored sorted by weekday (Mo first).
+    self.assertEqual(
+      parse_work_days("Sa-Mo 10:00-18:00"),
+      (WorkDay(0, 600, 1080), WorkDay(5, 600, 1080), WorkDay(6, 600, 1080)),
     )
 
   def test_off_day_excluded(self):
-    result = parse_open_weekdays("Mo off; Tu-Su 10:00-22:00")
-    self.assertEqual(result, {"Tu", "We", "Th", "Fr", "Sa", "Su"})
+    self.assertEqual(
+      parse_work_days("Mo off; Tu-Su 10:00-22:00"),
+      tuple(WorkDay(weekday, 600, 1320) for weekday in range(1, 7)),
+    )
 
-  def test_off_range_excluded(self):
-    result = parse_open_weekdays("Mo-Fr 09:00-15:00; Sa-Su off")
-    self.assertEqual(result, {"Mo", "Tu", "We", "Th", "Fr"})
-
-  def test_comma_separated_days(self):
-    result = parse_open_weekdays("Tu,We 10:00-21:00; Th 10:00-16:00; Fr-Su 10:00-21:00")
-    self.assertEqual(result, {"Tu", "We", "Th", "Fr", "Sa", "Su"})
-
-  def test_wrap_around_range(self):
-    # Fr-Su should not wrap (5 > 4 in index? No: Fr=4, Su=6, normal)
-    # Sa-Mo wraps: Sa=5, Mo=0 → Sa, Su, Mo
-    result = parse_open_weekdays("Sa-Mo 10:00-18:00")
-    self.assertEqual(result, {"Sa", "Su", "Mo"})
-
-  def test_mixed_comma_and_range(self):
-    result = parse_open_weekdays("Tu-Th,Sa 10:00-17:00; Fr 10:00-18:00; Su 10:00-14:00")
-    self.assertEqual(result, {"Tu", "We", "Th", "Fr", "Sa", "Su"})
+  def test_off_applies_to_already_open_day(self):
+    self.assertEqual(
+      [window.weekday for window in parse_work_days("Mo-Su 10:00-18:00; Mo off")],
+      [1, 2, 3, 4, 5, 6],
+    )
 
   def test_24_7(self):
-    result = parse_open_weekdays("24/7")
-    self.assertEqual(result, {"Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"})
+    self.assertEqual(
+      parse_work_days("24/7"),
+      tuple(WorkDay(weekday, 0, 1440) for weekday in range(7)),
+    )
 
-  def test_none_returns_none(self):
-    self.assertIsNone(parse_open_weekdays(None))
+  def test_end_of_day_is_1440_not_zero(self):
+    # time.fromisoformat("24:00") would silently wrap to 00:00.
+    self.assertEqual(parse_work_days("Mo-Fr 08:00-24:00")[0], WorkDay(0, 480, 1440))
 
-  def test_empty_string_returns_none(self):
-    self.assertIsNone(parse_open_weekdays(""))
+  def test_open_ended_range(self):
+    self.assertEqual(parse_work_days("Mo 09:00+"), (WorkDay(0, 540, 1440),))
 
-  def test_unparseable_returns_none(self):
-    self.assertIsNone(parse_open_weekdays("PH off; Mo-Sa 09:00-17:00"))
-    self.assertIsNone(parse_open_weekdays("sunrise-sunset"))
+  def test_day_without_times_is_all_day(self):
+    self.assertEqual(
+      parse_work_days("Mo-Fr"),
+      tuple(WorkDay(weekday, 0, 1440) for weekday in range(5)),
+    )
+
+  def test_hours_without_leading_zero(self):
+    self.assertEqual(parse_work_days("Mo 8:00-20:00"), (WorkDay(0, 480, 1200),))
+
+  def test_compact_hours(self):
+    self.assertEqual(parse_work_days("Mo-Fr 08-20")[0], WorkDay(0, 480, 1200))
+
+  def test_lunch_break_is_unsupported(self):
+    # Known limitation: several windows on one day parse as unknown.
+    self.assertIsNone(parse_work_days("Mo 08:00-12:00,14:00-18:00"))
+
+  def test_overnight_window_is_unsupported(self):
+    # Known limitation: windows crossing midnight parse as unknown.
+    self.assertIsNone(parse_work_days("Mo 18:00-02:00"))
+
+  def test_only_off_rules_is_unknown(self):
+    self.assertIsNone(parse_work_days("Mo off"))
+
+  def test_unknown_values_return_none(self):
+    for value in (None, "", "   ", "PH off; Mo-Sa 09:00-17:00", "sunrise-sunset"):
+      with self.subTest(value=value):
+        self.assertIsNone(parse_work_days(value))
+
+  def test_ordering_is_deterministic(self):
+    self.assertEqual(
+      parse_work_days("Fr-Mo 10:00-18:00"),
+      parse_work_days("Mo,Fr-Su 10:00-18:00"),
+    )
 
 
 class OpeningHoursMatchDateTests(unittest.TestCase):
@@ -184,24 +225,29 @@ class OpeningHoursMatchDateTests(unittest.TestCase):
 
   def test_open_on_matching_day(self):
     self.assertTrue(
-      opening_hours_match_date("Mo-Fr 09:00-17:00", self.MONDAY),
+      opening_hours_match_date(parse_work_days("Mo-Fr 09:00-17:00"), self.MONDAY),
+    )
+    self.assertTrue(
+      opening_hours_match_date(parse_work_days("Mo-Fr 09:00-17:00"), self.TUESDAY),
     )
 
   def test_closed_on_non_matching_day(self):
     self.assertFalse(
-      opening_hours_match_date("Mo-Fr 09:00-17:00", self.SATURDAY),
+      opening_hours_match_date(parse_work_days("Mo-Fr 09:00-17:00"), self.SATURDAY),
     )
 
   def test_off_day_returns_false(self):
     self.assertFalse(
-      opening_hours_match_date("Mo off; Tu-Su 10:00-22:00", self.MONDAY),
+      opening_hours_match_date(
+        parse_work_days("Mo off; Tu-Su 10:00-22:00"),
+        self.MONDAY,
+      ),
     )
 
   def test_unknown_hours_returns_none(self):
-    self.assertIsNone(opening_hours_match_date("", self.MONDAY))
     self.assertIsNone(opening_hours_match_date(None, self.MONDAY))
     self.assertIsNone(
-      opening_hours_match_date("PH closed", self.MONDAY),
+      opening_hours_match_date(parse_work_days("PH closed"), self.MONDAY),
     )
 
 
@@ -210,7 +256,12 @@ class ApplyHardFiltersTests(unittest.TestCase):
   SATURDAY = date(2026, 6, 6)
 
   def _candidate(self, id: str, opening_hours):
-    return {"id": id, "name": f"Place {id}", "opening_hours": opening_hours}
+    return {
+      "id": id,
+      "name": f"Place {id}",
+      "opening_hours": opening_hours,
+      "work_days": parse_work_days(opening_hours),
+    }
 
   def test_excludes_closed_on_target_day(self):
     candidates = [
