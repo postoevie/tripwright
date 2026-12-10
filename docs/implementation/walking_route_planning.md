@@ -146,11 +146,12 @@ Failure:
 | `scripts/cli/ingest.py` | Catalog flow: OSM → prefill → staging → enrich → defaults → upsert. |
 | `scripts/cli/snapshot.py` | Per-date candidate snapshot for the optimizer. |
 | `scripts/cli/route.py` | Snapshot → per-day route (reuses the optimizer). |
+| `scripts/cli/show.py` | Render a built route as text, joining names and hours from the snapshot. |
 | `scripts/cli/defaults.py` | Shared default paths for the CLI. |
 
 Not created yet: a rerank adapter (step D, skipped), a separate checker module (step G, postponed), a planner module (steps H1–H3, postponed).
 
-`main.py` is the CLI entry point (`tripwright` console script) with two subcommands: `ingest` for the catalog and `build-route` for the plan. Command bodies live in `scripts/cli/` (`ingest.py`, `snapshot.py`, `route.py`, `defaults.py`) and are imported lazily, so each run loads only what it needs. `scripts/cli/snapshot.py: create_optimizer_snapshot(db_path, request, snapshot_path=None)` validates the plan request, runs the stage C pipeline once per request date (each date gets its own weather assessment, so the per-date scoring limitation above is resolved here), and writes one JSON payload with `start_point`, `pace`, `budget` (`day_minutes`, `max_stops`), `topics` and `days[]`, where each day carries `date`, `weather` (`status`, `bad_weather`, `warnings`) and the candidate rows with `work_days` serialized as `{weekday, open_minute, close_minute}`. `scripts/cli/route.py: build_route()` reuses that snapshot, solves every day with the optimizer (weekday taken from the date) and writes per-day `stops`/`transfers`. Run it with `tripwright build-route --plan-request request.json --snapshot-out tmp/optimizer_snapshot.json --route-out tmp/route.json --db tmp/attractions.sqlite`.
+`main.py` is the CLI entry point (`tripwright` console script) with two subcommands: `ingest` for the catalog and `build-route` for the plan. Command bodies live in `scripts/cli/` (`ingest.py`, `snapshot.py`, `route.py`, `defaults.py`) and are imported lazily, so each run loads only what it needs. `scripts/cli/snapshot.py: create_optimizer_snapshot(db_path, request, snapshot_path=None)` validates the plan request, runs the stage C pipeline once per request date (each date gets its own weather assessment, so the per-date scoring limitation above is resolved here), and writes one JSON payload with `start_point`, `pace`, `budget` (`day_minutes`, `max_stops`), `topics` and `days[]`, where each day carries `date`, `weather` (`status`, `bad_weather`, `warnings`) and the candidate rows with `work_days` serialized as `{weekday, open_minute, close_minute}`. `scripts/cli/route.py: build_route()` reuses that snapshot, solves every day with the optimizer (weekday taken from the date) and writes per-day `stops`/`transfers`. `scripts/cli/show.py: show_route()` renders the result as text, reading names and `opening_hours` from the snapshot by attraction id. Run it with `tripwright build-route --plan-request request.json --snapshot-out tmp/optimizer_snapshot.json --route-out tmp/route.json --db tmp/attractions.sqlite` and then `tripwright show-route`.
 
 Config lives in `scripts/planning_config.py` as `DEFAULT_PLANNING_CONFIG` (pace day budgets, `max_stops`, `top_n`, walking speed, bad-weather thresholds, visit buffer) with JSON overrides through `load_planning_config(path)`.
 
@@ -273,6 +274,7 @@ Manual smoke (needs an ingested `tmp/attractions.sqlite`):
 ```sh
 tripwright build-route --plan-request tmp/plan_request.json \
   --snapshot-out tmp/optimizer_snapshot.json --route-out tmp/route.json
+tripwright show-route --route tmp/route.json --snapshot tmp/optimizer_snapshot.json
 ```
 
 The command prints two JSON lines: snapshot summary (`days`, `candidates` per day) and route summary (`days`, `stops` per day).

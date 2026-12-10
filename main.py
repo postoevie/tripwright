@@ -1,9 +1,10 @@
 """Tripwright command line entry point.
 
-Two flows sit behind subcommands:
+Three flows sit behind subcommands:
 
 - `ingest`      - build the attraction catalog from an OSM extract;
-- `build-route` - turn a plan request into the day-by-day walking route.
+- `build-route` - turn a plan request into the day-by-day walking route;
+- `show-route`  - render a built route as readable text.
 
 Each command imports its module inside the handler, so a run loads only the
 dependencies it needs and `--help` stays fast.
@@ -49,6 +50,13 @@ def cmd_build_route(args: argparse.Namespace) -> int:
     snapshot_path=args.snapshot_out,
     route_path=args.route_out,
   )
+  return 0
+
+
+def cmd_show_route(args: argparse.Namespace) -> int:
+  from scripts.cli.show import show_route
+
+  show_route(args.route, args.snapshot)
   return 0
 
 
@@ -102,6 +110,23 @@ def build_parser() -> argparse.ArgumentParser:
   )
   _common_options(build_route)
   build_route.set_defaults(func=cmd_build_route)
+
+  show_route = subparsers.add_parser(
+    "show-route",
+    help="Print a built route with names, opening hours and transfers",
+    description="Join the route file with its optimizer snapshot and print it.",
+  )
+  show_route.add_argument(
+    "--route",
+    default=DEFAULT_ROUTE_PATH,
+    help="Route JSON written by build-route",
+  )
+  show_route.add_argument(
+    "--snapshot",
+    default=DEFAULT_SNAPSHOT_PATH,
+    help="Snapshot JSON the route was built from",
+  )
+  show_route.set_defaults(func=cmd_show_route)
 
   return parser
 

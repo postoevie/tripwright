@@ -372,9 +372,9 @@ if __name__ == "__main__":
   names = {candidate["id"]: candidate["name"] for candidate in snapshot}
   trail = ["Start"]
   for stop, transfer in zip(route.stops, route.transfers):
-    trail.append(
-      f" --{transfer['duration_min']}min--> "
-      f"{names[stop['attraction_id']]} "
-      f"[{stop['arrival']}-{stop['departure']}]"
-    )
+    duration = transfer["duration_min"]
+    name = names[stop["attraction_id"]]
+    arrival = stop["arrival"]
+    departure = stop["departure"]
+    trail.append(f" --{duration}min--> {name} [{arrival}-{departure}]")
   print("".join(trail))
