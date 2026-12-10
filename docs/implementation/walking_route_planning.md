@@ -138,18 +138,21 @@ Failure:
 
 | Module | Responsibility |
 |--------|----------------|
-| `scripts/planning/request.py` | Validate request, normalize dates/pace/topics/start point. |
+| `scripts/plan_models.py` | Validate request, normalize dates/pace/topics/start point. |
+| `scripts/planning_config.py` | Pace budgets, walking speed, bad-weather thresholds, visit buffer; `load_planning_config()` for JSON overrides. |
 | `scripts/weather_fit.py` | Forecast input model, bad-weather rules from config, `weather_fit` and warnings from `weather_tags`. |
-| `scripts/planning/snapshot.py` | SQLite hard filters, deterministic scoring, top-N selection. |
-| `scripts/planning/rerank.py` | Optional rerank adapter; input compact cards only; output `keep_ids`; resolves to stored rows. Disabled by default in tests. |
-| `scripts/route_solver.py` | Walking travel-time/distance matrix (`HaversineWalkingRouter`) and the `Router` boundary for OTP pedestrian; the day solver and checker of steps F–G are added here too. |
-| `scripts/planning/solver.py` | Select/order stops per day under constraints; objective = sum of candidate scores. |
-| `scripts/planning/checker.py` | Deterministic validation of final plan. |
-| `scripts/planning/planner.py` | Orchestrate snapshot -> rerank -> matrix -> solve -> check -> output. |
+| `scripts/candidate_snapshot.py` | `parse_work_days`, SQLite hard filters, deterministic scoring, top-N selection. |
+| `scripts/route_solver.py` | Walking matrix (`HaversineWalkingRouter`), the `Router` boundary for OTP pedestrian, and the `GreedyOptimizer` day solver. |
+| `scripts/cli/ingest.py` | Catalog flow: OSM → prefill → staging → enrich → defaults → upsert. |
+| `scripts/cli/snapshot.py` | Per-date candidate snapshot for the optimizer. |
+| `scripts/cli/route.py` | Snapshot → per-day route (reuses the optimizer). |
+| `scripts/cli/defaults.py` | Shared default paths for the CLI. |
 
-`main.py` builds the optimizer input: `create_optimizer_snapshot(db_path, request, snapshot_path=None)` validates the plan request, runs the stage C pipeline once per request date (each date gets its own weather assessment, so the per-date scoring limitation above is resolved here), and writes one JSON payload with `start_point`, `pace`, `budget` (`day_minutes`, `max_stops`), `topics` and `days[]`, where each day carries `date`, `weather` (`status`, `bad_weather`, `warnings`) and the candidate rows with `work_days` serialized as `{weekday, open_minute, close_minute}`. Run it with `python3 main.py --plan-request request.json --snapshot-out tmp/optimizer_snapshot.json --db tmp/attractions.sqlite`.
+Not created yet: a rerank adapter (step D, skipped), a separate checker module (step G, postponed), a planner module (steps H1–H3, postponed).
 
-Config (`config/planning.yaml` or existing config pattern): pace day budgets, walking speed, candidate N by pace, bad-weather thresholds, max stops/day, default visit buffer.
+`main.py` is the CLI entry point (`tripwright` console script) with two subcommands: `ingest` for the catalog and `build-route` for the plan. Command bodies live in `scripts/cli/` (`ingest.py`, `snapshot.py`, `route.py`, `defaults.py`) and are imported lazily, so each run loads only what it needs. `scripts/cli/snapshot.py: create_optimizer_snapshot(db_path, request, snapshot_path=None)` validates the plan request, runs the stage C pipeline once per request date (each date gets its own weather assessment, so the per-date scoring limitation above is resolved here), and writes one JSON payload with `start_point`, `pace`, `budget` (`day_minutes`, `max_stops`), `topics` and `days[]`, where each day carries `date`, `weather` (`status`, `bad_weather`, `warnings`) and the candidate rows with `work_days` serialized as `{weekday, open_minute, close_minute}`. `scripts/cli/route.py: build_route()` reuses that snapshot, solves every day with the optimizer (weekday taken from the date) and writes per-day `stops`/`transfers`. Run it with `tripwright build-route --plan-request request.json --snapshot-out tmp/optimizer_snapshot.json --route-out tmp/route.json --db tmp/attractions.sqlite`.
+
+Config lives in `scripts/planning_config.py` as `DEFAULT_PLANNING_CONFIG` (pace day budgets, `max_stops`, `top_n`, walking speed, bad-weather thresholds, visit buffer) with JSON overrides through `load_planning_config(path)`.
 
 ## Implementation steps
 
@@ -229,43 +232,55 @@ F1–F4 details (`scripts/route_solver.py: GreedyOptimizer`):
 - Constraints applied per candidate: closed at arrival (skipped), arrival before opening (wait, the wait costs budget), visit overrunning the deadline (skipped), `max_stops` (stop the loop).
 - Unknown `work_days` (`None`) is kept with an `opening hours unknown` warning. A parsed weekday list without the planned `weekday` means closed.
 - The caller's snapshot list is never mutated; the day end point is arbitrary (no return leg).
+- The day start time is a parameter (`start_of_day`, default 08:00) and is **not** yet part of the plan request or the snapshot payload.
+- `weekday` must be supplied by the caller (`build_route` derives it from `days[].date`); with `weekday=None` opening hours are treated as unknown.
+- The matrix is built for every snapshot row before any budget filtering, so rows that are later dropped still cost a routing computation (relevant once the OTP adapter replaces haversine).
 - **Not implemented yet:** F5 infeasible-plan reporting — an empty route is returned when nothing fits.
+- **Multi-day behaviour:** days are solved independently, so an attraction may appear on more than one date of the same request. F3 (no reuse across dates) is postponed.
 
 ### G. Checker
 
-- [ ] G1. Check every stop has known coordinates/source row and planned arrival/departure.
-- [ ] G2. Check opening-hours constraint at arrival for stops with known hours; unknown hours allowed with warning, not silent pass.
-- [ ] G3. Check each walk leg duration matches routing matrix/output used for plan.
-- [ ] G4. Check day starts at start point and total schedule fits pace day budget.
-- [ ] G5. Check no attraction reused across days.
-- [ ] G6. Checker unit tests include deliberately broken plans: closed-at-arrival, over-budget, missing leg, bad leg duration, reused attraction, missing start point.
+- [~] G1. Check every stop has known coordinates/source row and planned arrival/departure. (Postponed)
+- [~] G2. Check opening-hours constraint at arrival for stops with known hours; unknown hours allowed with warning, not silent pass. (Postponed)
+- [~] G3. Check each walk leg duration matches routing matrix/output used for plan. (Postponed)
+- [~] G4. Check day starts at start point and total schedule fits pace day budget. (Postponed)
+- [~] G5. Check no attraction reused across days. (Postponed)
+- [~] G6. Checker unit tests include deliberately broken plans: closed-at-arrival, over-budget, missing leg, bad leg duration, reused attraction, missing start point. (Postponed)
 
 ### H. Planner orchestration
 
-- [ ] H1. `plan(request, db, router, forecast=None, reranker=None)` runs full walking pipeline.
-- [ ] H2. Log/return score breakdown and exclusion reasons for debugging/eval.
-- [ ] H3. Ensure output contains only stored/computed facts; no LLM text in route facts.
-- [ ] H4. Add CLI/script entry for local smoke run against SQLite fixture.
+- [~] H1. `plan(request, db, router, forecast=None, reranker=None)` runs full walking pipeline. (Postponed)
+- [~] H2. Log/return score breakdown and exclusion reasons for debugging/eval. (Postponed)
+- [~] H3. Ensure output contains only stored/computed facts; no LLM text in route facts. (Postponed)
+- [X] H4. Add CLI/script entry for local smoke run against SQLite fixture.
 
 ## Verification
 
 ```sh
-python3 -m pytest tests/test_planning_request.py tests/test_planning_weather.py \
-  tests/test_planning_snapshot.py tests/test_planning_rerank.py \
-  tests/test_planning_routing.py tests/test_planning_solver.py \
-  tests/test_planning_checker.py
+python3 -m pytest
 ```
 
-Manual smoke:
+Targeted:
 
 ```sh
-python3 -m scripts.planning.planner --db tmp/attractions.sqlite --request tmp/request.json
+python3 -m pytest tests/test_plan_models.py tests/test_planning_config.py \
+  tests/test_weather_fit.py tests/test_candidate_snapshot.py \
+  tests/test_route_solver.py tests/test_main.py
 ```
+
+Manual smoke (needs an ingested `tmp/attractions.sqlite`):
+
+```sh
+tripwright build-route --plan-request tmp/plan_request.json \
+  --snapshot-out tmp/optimizer_snapshot.json --route-out tmp/route.json
+```
+
+The command prints two JSON lines: snapshot summary (`days`, `candidates` per day) and route summary (`days`, `stops` per day).
 
 ## Risks / decisions
 
 - **Opening-hours parsing**: OSM opening_hours is complex; phase 1 supports a documented subset and treats unknown/unparseable hours as `unknown` with warning, not false acceptance. `parse_work_days` covers day specs (`Mo`, `Mo-Fr`, `Sa-Mo`, `Mo,We`), time ranges (`09:00-17:00`, `8:00-20:00`, `08-20`, `08:00-24:00`), open-ended ranges (`09:00+`), a day spec without times (all day), `24/7` and `<days> off`. Two limitations are accepted for now: several windows on one day (e.g. a lunch break `Mo 08:00-12:00,14:00-18:00`) and windows crossing midnight (`Mo 18:00-02:00`) parse as unknown instead of being resolved.
 - **Routing adapter**: Haversine is deterministic and offline but not map-accurate; OTP pedestrian adapter should replace it before quality claims. Keep interface identical.
-- **Solver optimality**: Small N allows bounded search; document heuristic/optimality limits.
+- **Solver optimality**: `GreedyOptimizer` is a heuristic baseline — it picks the best value per minute at each step and never revisits earlier choices, so a locally cheap stop can block a better cluster. Held-Karp is the planned replacement; document its optimality limits when it lands.
 - **Transit requirement gap**: F3 requires transit legs in full product; this phase explicitly delivers walking-only legs and should be labeled accordingly in status/docs.
 - **Weather source**: F7 names Open-Meteo; use injected forecast interface now, add Open-Meteo adapter as follow-up without changing scoring/checker contracts.
