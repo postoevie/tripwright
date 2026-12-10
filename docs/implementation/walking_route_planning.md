@@ -147,6 +147,8 @@ Failure:
 | `scripts/planning/checker.py` | Deterministic validation of final plan. |
 | `scripts/planning/planner.py` | Orchestrate snapshot -> rerank -> matrix -> solve -> check -> output. |
 
+`main.py` builds the optimizer input: `create_optimizer_snapshot(db_path, request, snapshot_path=None)` validates the plan request, runs the stage C pipeline once per request date (each date gets its own weather assessment, so the per-date scoring limitation above is resolved here), and writes one JSON payload with `start_point`, `pace`, `budget` (`day_minutes`, `max_stops`), `topics` and `days[]`, where each day carries `date`, `weather` (`status`, `bad_weather`, `warnings`) and the candidate rows with `work_days` serialized as `{weekday, open_minute, close_minute}`. Run it with `python3 main.py --plan-request request.json --snapshot-out tmp/optimizer_snapshot.json --db tmp/attractions.sqlite`.
+
 Config (`config/planning.yaml` or existing config pattern): pace day budgets, walking speed, candidate N by pace, bad-weather thresholds, max stops/day, default visit buffer.
 
 ## Implementation steps
@@ -213,11 +215,21 @@ E1–E4 details (`scripts/route_solver.py`):
 
 ### F. Route solver
 
-- [ ] F1. Model day as route starting at the start point with an arbitrary end point and with visit windows from opening hours and `ave_visiting_time`.
-- [ ] F2. Implement baseline solver for small N: greedy insertion or bounded search optimizing total score, respecting day budget and opening windows.
+- [X] F1. Model day as route starting at the start point with an arbitrary end point and with visit windows from opening hours and `ave_visiting_time`.
+- [X] F2. Implement baseline solver for small N: greedy insertion or bounded search optimizing total score, respecting day budget and opening windows.
 - [~] F3. Split across dates: attractions used on earlier day are not reused unless explicitly allowed (default: no reuse). (Postponed)
-- [ ] F4. Produce ordered stops and walk legs with arrival/departure times computed from matrix durations and visit times.
+- [X] F4. Produce ordered stops and walk legs with arrival/departure times computed from matrix durations and visit times.
 - [ ] F5. If no feasible plan, return F8-style failure with constraint and day/detail.
+
+F1–F4 details (`scripts/route_solver.py: GreedyOptimizer`):
+
+- `optimize_route(start_point, snapshot, day_minutes, start_of_day, max_stops=None, weekday=None, config=...)` returns `Route(stops, transfers)`.
+- `stops` carry `attraction_id`, `arrival`, `departure` (`"HH:MM"`) and `warnings`; `transfers` carry `from`, `to`, `mode`, `duration_min`, `distance_m`, chaining `start` → first stop → … .
+- Selection is greedy on value per minute: `score / (travel + visit + buffer)`, with a deterministic tie-break on `score` and input order.
+- Constraints applied per candidate: closed at arrival (skipped), arrival before opening (wait, the wait costs budget), visit overrunning the deadline (skipped), `max_stops` (stop the loop).
+- Unknown `work_days` (`None`) is kept with an `opening hours unknown` warning. A parsed weekday list without the planned `weekday` means closed.
+- The caller's snapshot list is never mutated; the day end point is arbitrary (no return leg).
+- **Not implemented yet:** F5 infeasible-plan reporting — an empty route is returned when nothing fits.
 
 ### G. Checker
 

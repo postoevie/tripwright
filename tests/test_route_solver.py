@@ -3,7 +3,9 @@ from dataclasses import replace
 
 from scripts.planning_config import DEFAULT_PLANNING_CONFIG
 from scripts.route_solver import (
+  GreedyOptimizer,
   HaversineWalkingRouter,
+  Route,
   Router,
   RoutingError,
   WALK_MODE,
@@ -120,6 +122,77 @@ class HaversineWalkingRouterTests(unittest.TestCase):
 
   def test_is_a_router(self):
     self.assertIsInstance(HaversineWalkingRouter(), Router)
+
+
+class GreedyOptimizerTests(unittest.TestCase):
+  START = (44.81622, 20.46030)
+  MONDAY_HOURS = [{"weekday": 0, "open_minute": 600, "close_minute": 1080}]
+
+  def _candidate(self, id, lat, lon, score, visit, work_days):
+    return {
+      "id": id,
+      "name": id,
+      "lat": lat,
+      "lon": lon,
+      "score": score,
+      "ave_visiting_time": visit,
+      "work_days": work_days,
+    }
+
+  def test_builds_route_within_budget_and_opening_hours(self):
+    snapshot = [
+      # Opens at 10:00, so the route has to wait for it.
+      self._candidate("osm:a", 44.8166, 20.4592, 6.0, 60, self.MONDAY_HOURS),
+      # Unknown hours: kept, with a warning.
+      self._candidate("osm:b", 44.8160, 20.4519, 5.0, 45, None),
+      # Open on Tuesday only: closed on the planned Monday.
+      self._candidate(
+        "osm:c",
+        44.8150,
+        20.4580,
+        4.0,
+        30,
+        [{"weekday": 1, "open_minute": 600, "close_minute": 1080}],
+      ),
+      # Far away with a long visit: cannot fit the 3-hour budget.
+      self._candidate("osm:far", 45.0, 21.0, 100.0, 600, self.MONDAY_HOURS),
+    ]
+    original = list(snapshot)
+
+    route = GreedyOptimizer().optimize_route(
+      start_point=self.START,
+      snapshot=snapshot,
+      day_minutes=180,
+      start_of_day=600,  # 10:00, deadline 13:00
+      max_stops=5,
+      weekday=0,
+    )
+
+    self.assertIsInstance(route, Route)
+    ids = [stop["attraction_id"] for stop in route.stops]
+    self.assertIn("osm:a", ids)
+    self.assertIn("osm:b", ids)
+    self.assertNotIn("osm:c", ids)  # closed on Monday
+    self.assertNotIn("osm:far", ids)  # visit overruns the day budget
+
+    self.assertEqual(len(route.stops), len(route.transfers))
+    self.assertEqual(route.transfers[0]["from"], "start")
+    for previous, following in zip(route.transfers, route.transfers[1:]):
+      self.assertEqual(previous["to"], following["from"])
+    for stop, transfer in zip(route.stops, route.transfers):
+      self.assertEqual(transfer["to"], stop["attraction_id"])
+      self.assertEqual(transfer["mode"], WALK_MODE)
+
+    for stop in route.stops:
+      self.assertLessEqual(stop["departure"], "13:00")
+
+    opened = next(stop for stop in route.stops if stop["attraction_id"] == "osm:a")
+    self.assertGreaterEqual(opened["arrival"], "10:00")
+
+    unknown = next(stop for stop in route.stops if stop["attraction_id"] == "osm:b")
+    self.assertIn("opening hours unknown", unknown["warnings"])
+
+    self.assertEqual(snapshot, original)  # caller's list is not mutated
 
 
 if __name__ == "__main__":
