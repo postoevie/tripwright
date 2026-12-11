@@ -1,0 +1,16 @@
+name: "Test"
+
+on:
+  pull_request:
+    types: [opened]
+    branches: [master]
+
+jobs:
+  job:
+    runs-on: ubuntu-latest
+    steps:
+      name: Print a Test
+      env:
+        THE_TEST: "Test"
+      run: |
+        echo $THE_TEST
