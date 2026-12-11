@@ -6,11 +6,11 @@ on:
     branches: [master]
 
 jobs:
-  job:
+  test:
     runs-on: ubuntu-latest
     steps:
-      name: Print a Test
-      env:
-        THE_TEST: "Test"
-      run: |
-        echo $THE_TEST
+      - name: Print a Test
+        env:
+          THE_TEST: "Test"
+        run: |
+          echo $THE_TEST
