@@ -101,12 +101,12 @@ def build_parser() -> argparse.ArgumentParser:
   build_route.add_argument(
     "--snapshot-out",
     default=DEFAULT_SNAPSHOT_PATH,
-    help="Where to write the intermediate optimizer snapshot",
+    help="Location to write the intermediate optimizer snapshot",
   )
   build_route.add_argument(
     "--route-out",
     default=DEFAULT_ROUTE_PATH,
-    help="Where to write the built route",
+    help="Location to write the built route",
   )
   _common_options(build_route)
   build_route.set_defaults(func=cmd_build_route)
